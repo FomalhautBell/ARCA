@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+from __future__ import annotations
+import argparse, os, math
+from pathlib import Path
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from typing import List, Tuple, Dict, Set
+import pandas as pd
+from tqdm import tqdm
+import igraph as ig
+
+UNM = 'UNMAPPED'
+
+def tags_overlap(tags_i: Set[str], tags_j: Set[str], alpha: float) -> float:
+    common = tags_i & tags_j
+    if any(tag != UNM for tag in common):
+        return 1.0
+    if UNM in tags_i and UNM in tags_j:
+        return alpha
+    return 0.0
+
+def lambda_d(dist: int, mode: str, nu: float) -> float:
+    if mode == 'mini':
+        return 1.0 if dist <= 5 else 0.0
+    if dist <= 6:
+        return 1.0
+    if dist <= 15:
+        return math.exp(-(dist - 6) / nu)
+    return 0.0
+
+def s_strict(win_i, win_j, gamma: float, beta: float, mode: str, alpha: float, nu: float) -> float:
+    genes_i, tags_i, pos_i = win_i
+    genes_j, tags_j, pos_j = win_j
+    overlap = [
+        (gi, gj)
+        for gi in genes_i for gj in genes_j
+        if tags_overlap(tags_i[gi], tags_j[gj], alpha) > 0
+    ]
+    if not overlap:
+        return 0.0
+    num = sum(
+        tags_overlap(tags_i[gi], tags_j[gj], alpha) *
+        lambda_d(abs(pos_i[gi] - pos_j[gj]), mode, nu)
+        for gi, gj in overlap
+    )
+    omega = num / len(overlap)
+    cov = len(overlap) / math.sqrt(len(genes_i) * len(genes_j))
+    sum_pos = sum(abs(pos_i[gi] - pos_j[gj]) for gi, gj in overlap)
+    pi = math.exp(- sum_pos / (beta * len(overlap)))
+    return (omega ** gamma) * (cov ** ((1 - gamma) / 2)) * (pi ** ((1 - gamma) / 2))
+
+def load_all_windows(input_root: Path) -> List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]:
+    windows = []
+    for tsv in input_root.rglob('*_lysis_windows.tsv'):
+        df = pd.read_csv(tsv, sep='\t', dtype=str)
+        for _, row in df.iterrows():
+            genes     = row['orf_ids'].split(',')
+            acc_list  = row['annotation_accessions'].split(',')
+            mark_list = row['marker'].split(',')
+            tag_map: Dict[str, Set[str]] = {}
+            for g, acc_tag, mark_tag in zip(genes, acc_list, mark_list):
+                tags: Set[str] = set()
+                if acc_tag:
+                    tags.add(acc_tag)
+                if mark_tag:
+                    tags.add(mark_tag)
+                if not tags:
+                    tags = {UNM}
+                tag_map[g] = tags
+            pos_map = {g: i for i, g in enumerate(genes)}
+            windows.append((genes, tag_map, pos_map))
+    return windows
+
+def worker(chunk: List[Tuple[int,int]], wins, gamma, beta, mode, alpha, nu):
+    local_edges = []
+    local_weights = []
+    for i, j in chunk:
+        score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
+        if score > 0:
+            local_edges.append((i, j))
+            local_weights.append(score)
+    return local_edges, local_weights
+
+def main():
+    parser = argparse.ArgumentParser(description='FGN 边权计算')
+    parser.add_argument('--input_root', required=True, help='annotate 根目录')
+    parser.add_argument('--mode', choices=['mini','plus'], default='mini')
+    parser.add_argument('--gamma', type=float, default=0.7)
+    parser.add_argument('--beta', type=float, default=6)
+    parser.add_argument('--threads', type=int, default=os.cpu_count() or 4)
+    parser.add_argument('--alpha', type=float, default=0.07)
+    parser.add_argument('--nu', type=float, default=3)
+    parser.add_argument('--chunksize', type=int, default=15000,
+                        help='并行任务块大小 (默认 15000 对窗口)')
+    parser.add_argument('--output', required=True, help='输出 edges.tsv')
+    args = parser.parse_args()
+
+    wins = load_all_windows(Path(args.input_root))
+    n = len(wins)
+    print(f"窗口总数: {n}")
+
+    pairs = [(i, j) for i in range(n) for j in range(i+1, n)]
+    chunk_size = args.chunksize
+    chunks = [pairs[k:k+chunk_size] for k in range(0, len(pairs), chunk_size)]
+
+    edges, weights = [], []
+    with ProcessPoolExecutor(max_workers=args.threads) as pool:
+        futures = {
+            pool.submit(worker, chunk, wins, args.gamma, args.beta,
+                        args.mode, args.alpha, args.nu): idx
+            for idx, chunk in enumerate(chunks)
+        }
+        for fut in tqdm(as_completed(futures),
+                        total=len(futures),
+                        desc='计算边权',
+                        unit='块'):
+            e, w = fut.result()
+            edges.extend(e)
+            weights.extend(w)
+
+    out = Path(args.output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open('w') as fh:
+        fh.write('src\tdst\tweight\n')
+        for (i, j), score in zip(edges, weights):
+            fh.write(f"{i}\t{j}\t{score}\n")
+
+    g = ig.Graph(edges, directed=False)
+    g.es['weight'] = weights
+    print(f"边权已写出: {out}")
+    print(f"图节点数: {g.vcount()}")
+    print(f"图边数: {g.ecount()}")
+    if weights:
+        top5 = sorted(weights, reverse=True)[:5]
+        bottom5 = sorted([w for w in weights if w>0])[:5]
+        print("最大边权 Top 5:", top5)
+        print("最小非零边权 Bottom 5:", bottom5)
+    else:
+        print("无有效边权可展示")
+
+if __name__ == '__main__':
+    main()

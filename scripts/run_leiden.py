@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+import argparse
+import os
+import time
+from pathlib import Path
+import pandas as pd
+import igraph as ig
+import leidenalg
+from tqdm import tqdm
+
+def parse_args():
+    p = argparse.ArgumentParser(description='Leiden-CPM 聚类（简洁输出）')
+    p.add_argument('--edge_file', required=True,
+                   help='输入边表 TSV 文件，三列: src  dst  weight')
+    p.add_argument('-g', '--gamma', type=float, default=1.3,
+                   help='CPM 分辨率参数 γ (默认 1.3)')
+    p.add_argument('-t', '--threshold', type=float, default=0.0,
+                   help='边权过滤阈值，低于此值将丢弃 (默认 0.0)')
+    p.add_argument('-c', '--chunksize', type=int, default=100000,
+                   help='读取边表时的块大小 (行数, 默认 100000)')
+    p.add_argument('-o', '--out_prefix', required=True,
+                   help='输出文件前缀，生成 {prefix}_clusters.tsv 和 {prefix}_stats.txt')
+    p.add_argument('--threads', type=int, default=os.cpu_count(),
+                   help='并行加载块时的线程数 (默认 CPU 核数)')
+    return p.parse_args()
+
+def load_edges(edge_file: Path, threshold: float, chunksize: int):
+    with open(edge_file) as f:
+        total_lines = sum(1 for _ in f) - 1
+    reader = pd.read_csv(
+        edge_file, sep='\t',
+        header=0,
+        usecols=['src','dst','weight'],
+        dtype={'src':int,'dst':int,'weight':float},
+        chunksize=chunksize
+    )
+    srcs, dsts, wgts = [], [], []
+    pbar = tqdm(total=total_lines, desc='读取并过滤边', unit='行', ncols=80)
+    for df in reader:
+        if threshold > 0.0:
+            df = df[df['weight'] >= threshold]
+        srcs.extend(df['src'].tolist())
+        dsts.extend(df['dst'].tolist())
+        wgts.extend(df['weight'].tolist())
+        pbar.update(len(df))
+    pbar.close()
+    return srcs, dsts, wgts
+
+
+def main():
+    args = parse_args()
+    edge_path = Path(args.edge_file)
+    if not edge_path.exists():
+        raise FileNotFoundError(f"找不到边表文件: {edge_path}")
+    srcs, dsts, wgts = load_edges(edge_path, args.threshold, args.chunksize)
+    g = ig.Graph(zip(srcs, dsts), directed=False)
+    g.es['weight'] = wgts
+    print(f"开始 Leiden-CPM 聚类，γ={args.gamma} ...")
+    partition = leidenalg.find_partition(
+        g,
+        leidenalg.CPMVertexPartition,
+        weights='weight',
+        resolution_parameter=args.gamma,
+        seed=42
+    )
+    print(f"聚类完成: 模块数={len(partition)}")
+
+    out_clusters = Path(f"{args.out_prefix}_clusters.tsv")
+    labels = [-1] * g.vcount()
+    for cid, comm in enumerate(partition):
+        for v in comm:
+            labels[v] = cid
+    pd.DataFrame({
+        'window_id': range(g.vcount()),
+        'cluster': labels
+    }).to_csv(out_clusters, sep='\t', index=False)
+    out_stats = Path(f"{args.out_prefix}_stats.txt")
+    sizes = sorted((len(c) for c in partition), reverse=True)
+    with out_stats.open('w') as fh:
+        fh.write("Nodes\tEdges\tModules\n")
+        fh.write(f"{g.vcount()}\t{g.ecount()}\t{len(partition)}\n")
+        fh.write("Top20 module sizes:\n")
+        fh.write(",".join(map(str, sizes[:20])) + "\n")
+
+if __name__ == '__main__':
+    main()
