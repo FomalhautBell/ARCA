@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any
 from tqdm import tqdm
 
-__version__ = 'v0.3.0'
+__version__ = 'v0.3.3'
 
 FA_PAT  = re.compile(r'^>\s*(\S+)')
 TSV_ID  = re.compile(r'^(\S+)')
@@ -53,7 +53,6 @@ def add_prefix(line: str, acc: str, is_fasta: bool = False) -> str:
 def rewrite_file(fp: Path, acc: str, ftype: str) -> None:
     tmp = fp.with_suffix('.tmp')
     with fp.open('r', encoding='utf-8') as r, tmp.open('w', encoding='utf-8') as w:
-        # 保留第一行（header）不添加前缀
         header = r.readline()
         w.write(header)
         for line in r:
@@ -121,12 +120,10 @@ def main() -> None:
 
     print('预处理完成！')
 
-    # 删除所有非 accession 子目录
     for entry in root.iterdir():
         if entry.is_dir() and entry.name not in groups:
             shutil.rmtree(entry)
 
-    # 生成预处理标记文件
     marker_fp = root / f"FGN_preprocessed.json"
     record = {
         'FGN_PREPROCESS_OK': True,

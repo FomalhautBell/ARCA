@@ -11,7 +11,7 @@ import leidenalg
 from tqdm import tqdm
 
 def parse_args():
-    p = argparse.ArgumentParser(description='Leiden-CPM 聚类（简洁输出）')
+    p = argparse.ArgumentParser(description='Leiden-CPM 聚类')
     p.add_argument('--edge_file', required=True,
                    help='输入边表 TSV 文件，三列: src  dst  weight')
     p.add_argument('-g', '--gamma', type=float, default=1.3,
@@ -33,7 +33,7 @@ def load_edges(edge_file: Path, threshold: float, chunksize: int):
         edge_file, sep='\t',
         header=0,
         usecols=['src','dst','weight'],
-        dtype={'src':int,'dst':int,'weight':float},
+        dtype={'src':str,'dst':str,'weight':float},
         chunksize=chunksize
     )
     srcs, dsts, wgts = [], [], []
@@ -55,7 +55,11 @@ def main():
     if not edge_path.exists():
         raise FileNotFoundError(f"找不到边表文件: {edge_path}")
     srcs, dsts, wgts = load_edges(edge_path, args.threshold, args.chunksize)
-    g = ig.Graph(zip(srcs, dsts), directed=False)
+    verts = sorted(set(srcs + dsts))
+    g = ig.Graph()
+    g.add_vertices(verts)
+    edge_tuples = list(zip(srcs, dsts))
+    g.add_edges(edge_tuples)
     g.es['weight'] = wgts
     print(f"开始 Leiden-CPM 聚类，γ={args.gamma} ...")
     partition = leidenalg.find_partition(
@@ -66,15 +70,19 @@ def main():
         seed=42
     )
     print(f"聚类完成: 模块数={len(partition)}")
-
-    out_clusters = Path(f"{args.out_prefix}_clusters.tsv")
-    labels = [-1] * g.vcount()
+    out_dir = Path(args.out_prefix).parent
+    windows_path = out_dir / 'windows.tsv'
+    win_df = pd.read_csv(windows_path, sep='\t', dtype=str)
+    win_ids = win_df['window_id'].tolist()
+    labels: Dict[str, int] = {}
     for cid, comm in enumerate(partition):
         for v in comm:
-            labels[v] = cid
+            labels[g.vs[v]['name']] = cid
+    cluster_ids = [ labels.get(wid, 'NA') for wid in win_ids ]
+    out_clusters = out_dir / 'windows_to_clusters.tsv'
     pd.DataFrame({
-        'window_id': range(g.vcount()),
-        'cluster': labels
+        'window_id': win_ids,
+        'cluster_id': cluster_ids
     }).to_csv(out_clusters, sep='\t', index=False)
     out_stats = Path(f"{args.out_prefix}_stats.txt")
     sizes = sorted((len(c) for c in partition), reverse=True)

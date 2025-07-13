@@ -50,27 +50,25 @@ def s_strict(win_i, win_j, gamma: float, beta: float, mode: str, alpha: float, n
     pi = math.exp(- sum_pos / (beta * len(overlap)))
     return (omega ** gamma) * (cov ** ((1 - gamma) / 2)) * (pi ** ((1 - gamma) / 2))
 
-def load_all_windows(input_root: Path) -> List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]:
-    windows = []
-    for tsv in input_root.rglob('*_lysis_windows.tsv'):
-        df = pd.read_csv(tsv, sep='\t', dtype=str)
-        for _, row in df.iterrows():
-            genes     = row['orf_ids'].split(',')
-            acc_list  = row['annotation_accessions'].split(',')
-            mark_list = row['marker'].split(',')
-            tag_map: Dict[str, Set[str]] = {}
-            for g, acc_tag, mark_tag in zip(genes, acc_list, mark_list):
-                tags: Set[str] = set()
-                if acc_tag:
-                    tags.add(acc_tag)
-                if mark_tag:
-                    tags.add(mark_tag)
-                if not tags:
-                    tags = {UNM}
-                tag_map[g] = tags
-            pos_map = {g: i for i, g in enumerate(genes)}
-            windows.append((genes, tag_map, pos_map))
-    return windows
+def load_all_windows(tsv_path: Path) -> Tuple[List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]], List[str]]:
+    if not tsv_path.exists():
+        raise FileNotFoundError(f"找不到 {tsv_path}")
+    df = pd.read_csv(tsv_path, sep='\t', dtype=str)
+    windows, window_ids = [], []
+    for _, row in df.iterrows():
+        window_ids.append(row['window_id'])
+        genes     = row['orf_ids'].split(',')
+        acc_list  = row['annotation_accessions'].split(',')
+        mark_list = row['marker'].split(',')
+        tag_map: Dict[str, Set[str]] = {}
+        for g, acc_tag, mark_tag in zip(genes, acc_list, mark_list):
+            tags = {t for t in (acc_tag, mark_tag) if t}
+            if not tags:
+                tags = {UNM}
+            tag_map[g] = tags
+        pos_map = {g: i for i, g in enumerate(genes)}
+        windows.append((genes, tag_map, pos_map))
+    return windows, window_ids
 
 def worker(chunk: List[Tuple[int,int]], wins, gamma, beta, mode, alpha, nu):
     local_edges = []
@@ -86,17 +84,17 @@ def main():
     parser = argparse.ArgumentParser(description='FGN 边权计算')
     parser.add_argument('--input_root', required=True, help='annotate 根目录')
     parser.add_argument('--mode', choices=['mini','plus'], default='mini')
+    parser.add_argument('--windows_file', required=True, help='calc_windows.tsv 路径')
     parser.add_argument('--gamma', type=float, default=0.7)
     parser.add_argument('--beta', type=float, default=6)
     parser.add_argument('--threads', type=int, default=os.cpu_count() or 4)
     parser.add_argument('--alpha', type=float, default=0.07)
     parser.add_argument('--nu', type=float, default=3)
-    parser.add_argument('--chunksize', type=int, default=15000,
-                        help='并行任务块大小 (默认 15000 对窗口)')
+    parser.add_argument('--chunksize', type=int, default=15000, help='并行任务块大小')
     parser.add_argument('--output', required=True, help='输出 edges.tsv')
     args = parser.parse_args()
 
-    wins = load_all_windows(Path(args.input_root))
+    wins, window_ids = load_all_windows(Path(args.windows_file))
     n = len(wins)
     print(f"窗口总数: {n}")
 
@@ -124,7 +122,9 @@ def main():
     with out.open('w') as fh:
         fh.write('src\tdst\tweight\n')
         for (i, j), score in zip(edges, weights):
-            fh.write(f"{i}\t{j}\t{score}\n")
+           src_id = window_ids[i]
+           dst_id = window_ids[j]
+           fh.write(f"{src_id}\t{dst_id}\t{score}\n")
 
     g = ig.Graph(edges, directed=False)
     g.es['weight'] = weights

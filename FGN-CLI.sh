@@ -114,29 +114,22 @@ STEP_START=$(date +%s)
 python3 "$SCRIPT_DIR/scripts/extract_windows.py" \
   --input_root "$INPUT_DIR" \
   --mode "$MODE" \
-  --threads "$THREADS"
-out_fp="$RESULT_DIR/lysis_windows.tsv"
-first=1
-for f in "$INPUT_DIR"/*/*_lysis_windows.tsv; do
-  if [[ $first -eq 1 ]]; then
-    cat "$f" > "$out_fp"
-    first=0
-  else
-    tail -n +2 "$f" >> "$out_fp"
-  fi
-done
+  --threads "$THREADS" \
+  --output_dir "$RESULT_DIR"
 info_timed "$STEP_START" "${GREEN}[2/5]${RESET} Step 2 完成"
 
 info "${GREEN}[3/5]${RESET} 计算归一化加权边权 (S_strict)..."
 STEP_START=$(date +%s)
 python3 "$SCRIPT_DIR/scripts/calc_weights.py" \
-  --input_root "$INPUT_DIR" \
+  --windows_file "$RESULT_DIR/calc_windows.tsv" \
+  --input_root "$RESULT_DIR" \
   --mode "$MODE" \
   --gamma "$GAMMA" \
   --beta "$BETA" \
   --alpha "$ALPHA" \
   --nu "$NU" \
   --threads "$THREADS" \
+  --chunksize "$CHUNKSIZE" \
   --output "$RESULT_DIR/edges.tsv"
 info_timed "$STEP_START" "${GREEN}[3/5]${RESET} Step 3 完成"
 
@@ -146,16 +139,14 @@ python3 "$SCRIPT_DIR/scripts/run_leiden.py" \
   --edge_file "$RESULT_DIR/edges.tsv" \
   --gamma "$GAMMA" \
   --threshold "$THRESHOLD" \
-  --chunksize "$CHUNKSIZE" \
   --threads "$THREADS" \
   --out_prefix "$RESULT_DIR/leiden_cpm"
 info_timed "$STEP_START" "${GREEN}[4/5]${RESET} Step 4 完成"
 
 info "${GREEN}[5/5]${RESET} 汇总并输出结果..."
-# 计算各项统计，避免在 echo 里写 $(...)
-WINDOWS_COUNT=$(wc -l < "$RESULT_DIR/lysis_windows.tsv")
+WINDOWS_COUNT=$(wc -l < "$RESULT_DIR/calc_windows.tsv")
 EDGES_COUNT=$(wc -l < "$RESULT_DIR/edges.tsv")
-CLUSTERS_COUNT=$(cut -f2 "$RESULT_DIR/leiden_cpm_clusters.tsv" | sort -u | wc -l)
+CLUSTERS_COUNT=$(cut -f2 "$RESULT_DIR/windows_to_clusters.tsv" | sort -u | wc -l)
 PIPELINE_END=$(date +%s)
 TOTAL_TIME=$(( PIPELINE_END - PIPELINE_START ))
 

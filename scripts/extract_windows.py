@@ -43,7 +43,6 @@ def process_accession(acc_dir: Path, mode: str) -> int:
     df['contig'] = df['gene'].apply(lambda gid: infer_contig(gid, acc))
     df.sort_values(['contig', 'start'], inplace=True)
     df.reset_index(drop=True, inplace=True)
-
     df['annotation_description'] = df['annotation_description'].fillna('')
     df['is_anchor'] = df['annotation_description'].str.contains(LYSIS_PAT, regex=True, na=False)
 
@@ -65,37 +64,81 @@ def process_accession(acc_dir: Path, mode: str) -> int:
             window_df = window_df[window_df['contig'] == contig]
             if len(window_df) >= 1:
                 records.append({
-                    'window_id': f"{acc}_{contig}_{core}",
-                    'core_idx': core,
-                    'contig': contig,
-                    'orf_ids': ','.join(window_df['gene']),
+                    'window_id':       f"{acc}_{contig}_{core}",
+                    'contig':          contig,
+                    'anchor_gene':     df.loc[core, 'gene'],
+                    'anchor_desc':     df.loc[core, 'annotation_description'],
+                    'anchor_pos':      int(df.loc[core, 'start']),
+                    'orf_count':       len(window_df),
+                    'orf_range':       f"{window_df['start'].min()}-{window_df['start'].max()}",
+                    'window_start':    int(window_df['start'].min()),
+                    'window_end':      int(window_df['start'].max()),
+                    'orf_ids':         ','.join(window_df['gene']),
                     'annotation_accessions': ','.join(window_df['annotation_accessions'].fillna('').tolist()),
-                    'marker': ','.join(window_df['marker'].fillna('').tolist())
-                })
-
-
+                    'marker':          ','.join(window_df['marker'].fillna('').tolist()),
+            })
+                
     if records:
-        out_fp = acc_dir / f"{acc}_windows.tsv"
-        pd.DataFrame(records).to_csv(out_fp, sep='\t', index=False)
-
-    return len(records)
+        df = pd.DataFrame(records)
+        calc_fp = acc_dir / f"{acc}_calc_windows.tsv"
+        df.to_csv(calc_fp, sep='\t', index=False)
+        final_cols = [
+            'window_id',
+            'contig',
+            'anchor_gene',
+            'anchor_desc',
+            'anchor_pos',
+            'orf_count',
+            'orf_range',
+            'window_start',
+            'window_end',
+        ]
+        df_final = df[final_cols]
+        return records
+    return []
 
 def main() -> None:
     parser = argparse.ArgumentParser(description='FGN 提取基因功能邻域')
     parser.add_argument('--input_root', required=True, help='annotate 根目录')
     parser.add_argument('--mode', choices=['mini', 'plus'], default='mini', help='窗口模式')
-    parser.add_argument('--threads', type=int, default=os.cpu_count() or 4, help='并行线程数')
+    parser.add_argument('--threads', type=int, default=os.cpu_count() or 32, help='并行线程数')
+    parser.add_argument('--output_dir', required=True, help='最终输出结果目录')
     args = parser.parse_args()
 
+    args = parser.parse_args()
     root = Path(args.input_root)
+    outdir = Path(args.output_dir)
+    outdir.mkdir(parents=True, exist_ok=True)
     acc_dirs = [d for d in root.iterdir() if d.is_dir()]
     if not acc_dirs:
         return
 
+    all_records = []
     with ThreadPoolExecutor(max_workers=args.threads) as executor:
         futures = {executor.submit(process_accession, d, args.mode): d.name for d in acc_dirs}
-        for _ in tqdm(as_completed(futures), total=len(futures), desc='提取窗口', unit='样本', ncols=80):
-            pass
+        for fut in tqdm(as_completed(futures), total=len(futures), desc='提取窗口', unit='样本', ncols=80):
+            acc = futures[fut]
+            recs = fut.result()
+            if recs:
+                for idx, rec in enumerate(recs, start=1):
+                    rec['window_id'] = f"{acc}_{idx}"
+            all_records.extend(recs)
+
+    if not all_records:
+        print("未提取到任何窗口")
+        return
+
+    df = pd.DataFrame(all_records)
+
+    calc_fp = outdir / 'calc_windows.tsv'
+    df.to_csv(calc_fp, sep='\t', index=False)
+
+    cols = [
+        'window_id','contig','anchor_gene','anchor_desc',
+        'anchor_pos','orf_count','orf_range','window_start','window_end'
+    ]
+    df[cols].to_csv(outdir / 'windows.tsv', sep='\t', index=False)
+    print(f"已输出 windows.tsv 和 calc_windows.tsv 到 {outdir}")
 
 if __name__ == '__main__':
     main()
