@@ -125,9 +125,7 @@ def main():
     edges: List[Tuple[int,int]] = []
     weights: List[float] = []
     with ProcessPoolExecutor(max_workers=args.threads) as pool:
-        futures = {pool.submit(worker, chunk, wins, args.gamma, args.beta, args.mode, args.alpha, args.nu): idx for idx, chunk in enumerate(chunks)}
-        for fut in tqdm(as_completed(futures), total=len(futures), desc='计算边权', unit='块'):
-            e, w = fut.result()
+        for e, w in tqdm(pool.map(worker_fn, chunks), total=total_chunks, desc='计算边权', unit='块',):
             edges.extend(e)
             weights.extend(w)
 
