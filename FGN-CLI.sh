@@ -41,7 +41,7 @@ GAMMA=0.7
 BETA=6
 ALPHA=0.07
 NU=3
-THRESHOLD=0
+THRESHOLD=0.15
 CHUNKSIZE=10000
 VERSION="v0.3.2"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -60,7 +60,7 @@ usage() {
   echo -e "      --beta      位置衰减 β [默认: $BETA]"
   echo -e "      --alpha     标签惩罚 α [默认: $ALPHA]"
   echo -e "      --nu        plus 模式 ν [默认: $NU]"
-  echo -e "      --threshold 聚类前阈值 [默认: $THRESHOLD]"
+  echo -e "      --threshold 保留边权前百分位 [默认: $THRESHOLD]"
   echo -e "      --chunksize 聚类块大小 [默认: $CHUNKSIZE]"
   echo -e "  -h, --help      显示此帮助并退出"
   exit 0

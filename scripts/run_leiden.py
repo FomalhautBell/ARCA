@@ -16,8 +16,8 @@ def parse_args():
                    help='输入边表 TSV 文件，三列: src  dst  weight')
     p.add_argument('-g', '--gamma', type=float, default=1.3,
                    help='CPM 分辨率参数 γ (默认 1.3)')
-    p.add_argument('-t', '--threshold', type=float, default=0.0,
-                   help='边权过滤阈值，低于此值将丢弃 (默认 0.0)')
+    p.add_argument('-t', '--threshold', type=float, default=0.15,
+                   help='保留权重排名前百分位 (默认 0.15)')
     p.add_argument('-c', '--chunksize', type=int, default=100000,
                    help='读取边表时的块大小 (行数, 默认 100000)')
     p.add_argument('-o', '--out_prefix', required=True,
@@ -36,7 +36,13 @@ def load_edges(edge_file: Path, threshold: float, chunksize: int):
         dtype={'src':str,'dst':str,'weight':float},
         chunksize=chunksize
     )
-    srcs, dsts, wgts = [], [], []
+    perc = args.threshold
+    weight_thresh = 0.0
+    if perc > 0.0:
+        weight_df = pd.read_csv(edge_path, sep='\t', usecols=['weight'])
+        weight_thresh = weight_df['weight'].quantile(1 - perc)
+        del weight_df
+    srcs, dsts, wgts = load_edges(edge_path, weight_thresh, args.chunksize)
     pbar = tqdm(total=total_lines, desc='读取并过滤边', unit='行', ncols=80)
     for df in reader:
         if threshold > 0.0:
