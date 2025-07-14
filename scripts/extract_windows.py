@@ -26,7 +26,7 @@ def process_accession(acc_dir: Path, mode: str) -> int:
     acc = acc_dir.name
     genes_files = list(acc_dir.glob('*_genes.tsv'))
     if not genes_files:
-        return 0
+        return []
 
     df = pd.read_csv(genes_files[0], sep='\t', dtype=str)
     if 'gene' not in df.columns:
@@ -37,7 +37,7 @@ def process_accession(acc_dir: Path, mode: str) -> int:
     needed = ['gene', 'start', 'annotation_description', 'annotation_accessions', 'marker']
     for col in needed:
         if col not in df.columns:
-            return 0
+            return []
 
     df['start'] = df['start'].astype(int)
     df['contig'] = df['gene'].apply(lambda gid: infer_contig(gid, acc))
@@ -119,6 +119,7 @@ def main() -> None:
         for fut in tqdm(as_completed(futures), total=len(futures), desc='提取窗口', unit='样本', ncols=80):
             acc = futures[fut]
             recs = fut.result()
+            assert isinstance(recs, (list, tuple)), f"{acc} 文件类型异常: {type(recs)}"
             if recs:
                 for idx, rec in enumerate(recs, start=1):
                     rec['window_id'] = f"{acc}_{idx}"

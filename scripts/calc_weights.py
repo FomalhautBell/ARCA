@@ -9,6 +9,8 @@ from typing import List, Tuple, Dict, Set
 import pandas as pd
 from tqdm import tqdm
 import igraph as ig
+from functools import partial
+from itertools import combinations, islice
 
 UNM = 'UNMAPPED'
 
@@ -70,6 +72,14 @@ def load_all_windows(tsv_path: Path) -> Tuple[List[Tuple[List[str], Dict[str, Se
         windows.append((genes, tag_map, pos_map))
     return windows, window_ids
 
+def batched(iterable, batch_size: int):
+    it = iter(iterable)
+    while True:
+        batch = list(islice(it, batch_size))
+        if not batch:
+            break
+        yield batch
+
 def worker(chunk: List[Tuple[int,int]], wins, gamma, beta, mode, alpha, nu):
     local_edges = []
     local_weights = []
@@ -98,21 +108,25 @@ def main():
     n = len(wins)
     print(f"窗口总数: {n}")
 
-    pairs = [(i, j) for i in range(n) for j in range(i+1, n)]
-    chunk_size = args.chunksize
-    chunks = [pairs[k:k+chunk_size] for k in range(0, len(pairs), chunk_size)]
+    pairs_iter = combinations(range(n), 2)
+    total_pairs = n * (n - 1) // 2
+    total_chunks = math.ceil(total_pairs / args.chunksize)
 
-    edges, weights = [], []
+    def batched(it, size):
+        it = iter(it)
+        while True:
+            block = list(islice(it, size))
+            if not block:
+                break
+            yield block
+
+    chunks = batched(pairs_iter, args.chunksize)
+    worker_fn = partial(worker, wins=wins, gamma=args.gamma, beta=args.beta, mode=args.mode, alpha=args.alpha, nu=args.nu,)
+    edges: List[Tuple[int,int]] = []
+    weights: List[float] = []
     with ProcessPoolExecutor(max_workers=args.threads) as pool:
-        futures = {
-            pool.submit(worker, chunk, wins, args.gamma, args.beta,
-                        args.mode, args.alpha, args.nu): idx
-            for idx, chunk in enumerate(chunks)
-        }
-        for fut in tqdm(as_completed(futures),
-                        total=len(futures),
-                        desc='计算边权',
-                        unit='块'):
+        futures = {pool.submit(worker, chunk, wins, args.gamma, args.beta, args.mode, args.alpha, args.nu): idx for idx, chunk in enumerate(chunks)}
+        for fut in tqdm(as_completed(futures), total=len(futures), desc='计算边权', unit='块'):
             e, w = fut.result()
             edges.extend(e)
             weights.extend(w)

@@ -117,6 +117,8 @@ python3 "$SCRIPT_DIR/scripts/extract_windows.py" \
   --threads "$THREADS" \
   --output_dir "$RESULT_DIR"
 info_timed "$STEP_START" "${GREEN}[2/5]${RESET} Step 2 完成"
+info "删除原始输入目录下的中间窗口文件 *_calc_windows.tsv …"
+find "$INPUT_DIR" -maxdepth 2 -type f -name "*_calc_windows.tsv" -delete
 
 info "${GREEN}[3/5]${RESET} 计算归一化加权边权 (S_strict)..."
 STEP_START=$(date +%s)
@@ -132,6 +134,8 @@ python3 "$SCRIPT_DIR/scripts/calc_weights.py" \
   --chunksize "$CHUNKSIZE" \
   --output "$RESULT_DIR/edges.tsv"
 info_timed "$STEP_START" "${GREEN}[3/5]${RESET} Step 3 完成"
+info "删除全局 calc_windows.tsv …"
+rm -f "$RESULT_DIR/calc_windows.tsv"
 
 info "${GREEN}[4/5]${RESET} 运行 Leiden-CPM 聚类..."
 STEP_START=$(date +%s)
@@ -142,6 +146,8 @@ python3 "$SCRIPT_DIR/scripts/run_leiden.py" \
   --threads "$THREADS" \
   --out_prefix "$RESULT_DIR/leiden_cpm"
 info_timed "$STEP_START" "${GREEN}[4/5]${RESET} Step 4 完成"
+info "删除中间文件 edges.tsv …"
+rm -f "$RESULT_DIR/edges.tsv"
 
 info "${GREEN}[5/5]${RESET} 汇总并输出结果..."
 WINDOWS_COUNT=$(wc -l < "$RESULT_DIR/calc_windows.tsv")
