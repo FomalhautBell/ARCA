@@ -72,6 +72,22 @@ def load_all_windows(tsv_path: Path) -> Tuple[List[Tuple[List[str], Dict[str, Se
         windows.append((genes, tag_map, pos_map))
     return windows, window_ids
 
+def build_inverted_pairs(wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]) -> Set[Tuple[int, int]]:
+    """Generate candidate window pairs using an inverted index excluding UNMAPPED."""
+    tag_to_windows: Dict[str, Set[int]] = {}
+    for idx, (_, tag_map, _) in enumerate(wins):
+        tags = set()
+        for tag_set in tag_map.values():
+            tags.update(t for t in tag_set if t != UNM)
+        for tag in tags:
+            tag_to_windows.setdefault(tag, set()).add(idx)
+
+    pairs: Set[Tuple[int, int]] = set()
+    for win_ids in tag_to_windows.values():
+        ids = sorted(win_ids)
+        pairs.update(combinations(ids, 2))
+    return pairs
+
 def batched(iterable, batch_size: int):
     it = iter(iterable)
     while True:
@@ -108,8 +124,9 @@ def main():
     n = len(wins)
     print(f"窗口总数: {n}")
 
-    pairs_iter = combinations(range(n), 2)
-    total_pairs = n * (n - 1) // 2
+    pair_set = build_inverted_pairs(wins)
+    pairs_iter = sorted(pair_set)
+    total_pairs = len(pairs_iter)
     total_chunks = math.ceil(total_pairs / args.chunksize)
 
     def batched(it, size):
