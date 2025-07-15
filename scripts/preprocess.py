@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any
 from tqdm import tqdm
 
-__version__ = 'v0.3.4'
+__version__ = 'v0.4.0-beta1'
 
 FA_PAT  = re.compile(r'^>\s*([^\s#]+)')
 TSV_ID  = re.compile(r'^(\S+)')
