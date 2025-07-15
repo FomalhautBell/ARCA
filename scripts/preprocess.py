@@ -91,8 +91,6 @@ def collect(root: Path) -> Dict[str, Dict[str, Path]]:
             groups.setdefault(guess_acc(name), {})['genes'] = fp
         elif name.endswith('_proteins.faa'):
             groups.setdefault(guess_acc(name), {})['faa'] = fp
-        elif name.endswith('_mmseqs2.tsv'):
-            groups.setdefault(guess_acc(name), {})['mmseqs'] = fp
         elif low.endswith(('.fna', '.fna.gz', '.fasta', '.fasta.gz')):
             groups.setdefault(guess_acc(name), {})['genome'] = fp
         else:
