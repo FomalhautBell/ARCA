@@ -65,7 +65,7 @@ def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genom
     features: List[SeqFeature] = []
     for _, g in win_genes.iterrows():
         start = int(g["start"]) - win_start
-        end = int(g["end"]) - win_start
+        end = int(g["end"]) - win_start + 1
         loc = FeatureLocation(start, end)
         quals = {
             "locus_tag": g["gene"],
