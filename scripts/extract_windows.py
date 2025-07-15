@@ -73,7 +73,7 @@ def process_accession(acc_dir: Path, mode: str) -> int:
                     'anchor_desc':     df.loc[core, 'annotation_description'],
                     'anchor_pos':      int(df.loc[core, 'start']),
                     'orf_count':       len(window_df),
-                    'orf_range':       f"{win_start}-{win_end}",
+                    'window_length':   win_end - win_start,
                     'window_start':    win_start,
                     'window_end':      win_end,
                     'orf_ids':         ','.join(window_df['gene']),
@@ -92,7 +92,7 @@ def process_accession(acc_dir: Path, mode: str) -> int:
             'anchor_desc',
             'anchor_pos',
             'orf_count',
-            'orf_range',
+            'window_length',
             'window_start',
             'window_end',
         ]
@@ -139,7 +139,7 @@ def main() -> None:
 
     cols = [
         'window_id','contig','anchor_gene','anchor_desc',
-        'anchor_pos','orf_count','orf_range','window_start','window_end'
+        'anchor_pos','orf_count','window_length','window_start','window_end'
     ]
     df[cols].to_csv(outdir / 'windows.tsv', sep='\t', index=False)
     print(f"已输出 windows.tsv 和 calc_windows.tsv 到 {outdir}")

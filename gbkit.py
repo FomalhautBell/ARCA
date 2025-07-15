@@ -6,10 +6,13 @@ import argparse
 from pathlib import Path
 from typing import Dict, List
 import pandas as pd
+import os
 from Bio import SeqIO
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 from Bio.SeqFeature import SeqFeature, FeatureLocation
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from tqdm import tqdm
 
 
 def infer_contig(gene_id: str, acc: str) -> str:
@@ -61,6 +64,7 @@ def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genom
 
     sub_seq = genome_seq[win_start - 1:win_end]
     record = SeqRecord(sub_seq, id=row["window_id"], description=f"Cluster {row['cluster_id']}")
+    record.annotations.setdefault("molecule_type", "DNA")
 
     features: List[SeqFeature] = []
     for _, g in win_genes.iterrows():
@@ -79,15 +83,32 @@ def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genom
     record.features = features
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_path = out_dir / f"{row['window_id']}.gbk"
-    SeqIO.write(record, out_path, "genbank")
+    gbk_path = out_dir / f"{row['window_id']}.gbk"
+    fasta_path = out_dir / f"{row['window_id']}.fasta"
+    SeqIO.write(record, gbk_path, "genbank")
+    SeqIO.write(record, fasta_path, "fasta")
     return True
+
+def process_row(row: Dict[str, str], args) -> bool:
+    win_id = row["window_id"]
+    acc = win_id.rsplit("_", 1)[0]
+    acc_dir = Path(args.input_root) / acc
+    genome_fp = find_genome_file(acc_dir, acc)
+    if genome_fp is None:
+        return False
+    proteins_fp = acc_dir / f"{acc}_proteins.faa"
+    proteins = load_proteins(proteins_fp)
+    genomes = load_genome(genome_fp)
+    out_dir = Path(args.output_dir) / "cluster" / str(row["cluster_id"])
+    return extract_window(row, acc_dir, acc, proteins, genomes, out_dir)
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="提取指定 cluster 的窗口并生成 GenBank 文件")
-    parser.add_argument("--input_root", required=True, help="预处理后的输入根目录")
+    parser = argparse.ArgumentParser(description="提取指定 cluster 的窗口并同时生成 GenBank 和 FASTA 文件")
     parser.add_argument("--windows", required=True, help="windows.tsv 路径")
     parser.add_argument("--cluster", required=True, help="要提取的 cluster_id，可用逗号分隔多个")
+    parser.add_argument("--threads", type=int, default=os.cpu_count() or 32, help="并行线程数")
+    parser.add_argument("--input_root", required=True, help="数据根目录 ")
     parser.add_argument("--output_dir", required=True, help="输出目录")
     args = parser.parse_args()
 
@@ -97,24 +118,16 @@ def main() -> None:
         raise ValueError("windows.tsv 缺少 cluster_id 列")
 
     target_df = win_df[win_df["cluster_id"].isin(clusters)]
+    rows = [row.to_dict() for _, row in target_df.iterrows()]
     success = 0
     failed = 0
-    for _, row in target_df.iterrows():
-        win_id = row["window_id"]
-        acc = win_id.rsplit("_", 1)[0]
-        acc_dir = Path(args.input_root) / acc
-        genome_fp = find_genome_file(acc_dir, acc)
-        if genome_fp is None:
-            failed += 1
-            continue
-        proteins_fp = acc_dir / f"{acc}_proteins.faa"
-        proteins = load_proteins(proteins_fp)
-        genomes = load_genome(genome_fp)
-        out_dir = Path(args.output_dir) / "cluster" / str(row["cluster_id"])
-        if extract_window(row, acc_dir, acc, proteins, genomes, out_dir):
-            success += 1
-        else:
-            failed += 1
+    with ThreadPoolExecutor(max_workers=args.threads) as executor:
+        futures = [executor.submit(process_row, r, args) for r in rows]
+        for fut in tqdm(as_completed(futures), total=len(futures), desc="提取窗口", unit="window"):
+            if fut.result():
+                success += 1
+            else:
+                failed += 1
     print(f"成功提取 {success} 个 windows, 失败 {failed} 个")
 
 
