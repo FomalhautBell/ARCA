@@ -43,7 +43,7 @@ ALPHA=0.07
 NU=3
 THRESHOLD=0.15
 CHUNKSIZE=10000
-VERSION="v0.3.2"
+VERSION="v0.3.3-beta3"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 usage() {
@@ -146,13 +146,18 @@ python3 "$SCRIPT_DIR/scripts/run_leiden.py" \
   --threads "$THREADS" \
   --out_prefix "$RESULT_DIR/leiden_cpm"
 info_timed "$STEP_START" "${GREEN}[4/5]${RESET} Step 4 完成"
+EDGES_COUNT=$(wc -l < "$RESULT_DIR/edges.tsv")
+info "合并聚类结果到 windows.tsv ..."
+python3 "$SCRIPT_DIR/scripts/merge_clusters.py" \
+  --windows "$RESULT_DIR/windows.tsv" \
+  --clusters "$RESULT_DIR/windows_to_clusters.tsv"
+rm -f "$RESULT_DIR/windows_to_clusters.tsv" "$RESULT_DIR/leiden_cpm_clusters.tsv"
 info "删除中间文件 edges.tsv …"
 rm -f "$RESULT_DIR/edges.tsv"
 
 info "${GREEN}[5/5]${RESET} 汇总并输出结果..."
-WINDOWS_COUNT=$(wc -l < "$RESULT_DIR/calc_windows.tsv")
-EDGES_COUNT=$(wc -l < "$RESULT_DIR/edges.tsv")
-CLUSTERS_COUNT=$(cut -f2 "$RESULT_DIR/windows_to_clusters.tsv" | sort -u | wc -l)
+WINDOWS_COUNT=$(wc -l < "$RESULT_DIR/windows.tsv")
+CLUSTERS_COUNT=$(awk -F '\t' 'NR>1{print $NF}' "$RESULT_DIR/windows.tsv" | sort -u | wc -l)
 PIPELINE_END=$(date +%s)
 TOTAL_TIME=$(( PIPELINE_END - PIPELINE_START ))
 

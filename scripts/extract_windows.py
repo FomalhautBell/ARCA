@@ -34,12 +34,13 @@ def process_accession(acc_dir: Path, mode: str) -> int:
         if gene_col:
             df.rename(columns={gene_col: 'gene'}, inplace=True)
 
-    needed = ['gene', 'start', 'annotation_description', 'annotation_accessions', 'marker']
+    needed = ['gene', 'start', 'end', 'annotation_description', 'annotation_accessions', 'marker']
     for col in needed:
         if col not in df.columns:
             return []
 
     df['start'] = df['start'].astype(int)
+    df['end'] = df['end'].astype(int)
     df['contig'] = df['gene'].apply(lambda gid: infer_contig(gid, acc))
     df.sort_values(['contig', 'start'], inplace=True)
     df.reset_index(drop=True, inplace=True)
@@ -63,6 +64,8 @@ def process_accession(acc_dir: Path, mode: str) -> int:
             window_df = df.loc[max(0, left):min(right, len(df)-1)]
             window_df = window_df[window_df['contig'] == contig]
             if len(window_df) >= 1:
+                win_start = int(window_df['start'].min())
+                win_end = int(window_df['end'].max())
                 records.append({
                     'window_id':       f"{acc}_{contig}_{core}",
                     'contig':          contig,
@@ -70,13 +73,13 @@ def process_accession(acc_dir: Path, mode: str) -> int:
                     'anchor_desc':     df.loc[core, 'annotation_description'],
                     'anchor_pos':      int(df.loc[core, 'start']),
                     'orf_count':       len(window_df),
-                    'orf_range':       f"{window_df['start'].min()}-{window_df['start'].max()}",
-                    'window_start':    int(window_df['start'].min()),
-                    'window_end':      int(window_df['start'].max()),
+                    'orf_range':       f"{win_start}-{win_end}",
+                    'window_start':    win_start,
+                    'window_end':      win_end,
                     'orf_ids':         ','.join(window_df['gene']),
                     'annotation_accessions': ','.join(window_df['annotation_accessions'].fillna('').tolist()),
                     'marker':          ','.join(window_df['marker'].fillna('').tolist()),
-            })
+                })
                 
     if records:
         df = pd.DataFrame(records)
