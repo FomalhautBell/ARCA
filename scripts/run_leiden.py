@@ -5,6 +5,7 @@ import argparse
 import os
 import time
 from pathlib import Path
+from typing import Dict, List
 import pandas as pd
 import igraph as ig
 import leidenalg
@@ -26,27 +27,24 @@ def parse_args():
                    help='并行加载块时的线程数 (默认 CPU 核数)')
     return p.parse_args()
 
-def load_edges(edge_file: Path, threshold: float, chunksize: int):
-    with open(edge_file) as f:
-        total_lines = sum(1 for _ in f) - 1
+def load_edges(edge_file: Path, weight_threshold: float, chunksize: int):
+    with open(edge_file) as fh:
+        total_lines = sum(1 for _ in fh) - 1
     reader = pd.read_csv(
-        edge_file, sep='\t',
+        edge_file,
+        sep='\t',
         header=0,
-        usecols=['src','dst','weight'],
-        dtype={'src':str,'dst':str,'weight':float},
-        chunksize=chunksize
+        usecols=['src', 'dst', 'weight'],
+        dtype={'src': str, 'dst': str, 'weight': float},
+        chunksize=chunksize,
     )
-    perc = args.threshold
-    weight_thresh = 0.0
-    if perc > 0.0:
-        weight_df = pd.read_csv(edge_path, sep='\t', usecols=['weight'])
-        weight_thresh = weight_df['weight'].quantile(1 - perc)
-        del weight_df
-    srcs, dsts, wgts = load_edges(edge_path, weight_thresh, args.chunksize)
+    srcs: List[str] = []
+    dsts: List[str] = []
+    wgts: List[float] = []
     pbar = tqdm(total=total_lines, desc='读取并过滤边', unit='行', ncols=80)
     for df in reader:
-        if threshold > 0.0:
-            df = df[df['weight'] >= threshold]
+        if weight_threshold > 0.0:
+            df = df[df['weight'] >= weight_threshold]
         srcs.extend(df['src'].tolist())
         dsts.extend(df['dst'].tolist())
         wgts.extend(df['weight'].tolist())
@@ -60,7 +58,12 @@ def main():
     edge_path = Path(args.edge_file)
     if not edge_path.exists():
         raise FileNotFoundError(f"找不到边表文件: {edge_path}")
-    srcs, dsts, wgts = load_edges(edge_path, args.threshold, args.chunksize)
+    weight_thresh = 0.0
+    if args.threshold > 0.0:
+        weight_df = pd.read_csv(edge_path, sep='\t', usecols=['weight'])
+        weight_thresh = weight_df['weight'].quantile(1 - args.threshold)
+        del weight_df
+    srcs, dsts, wgts = load_edges(edge_path, weight_thresh, args.chunksize)
     verts = sorted(set(srcs + dsts))
     g = ig.Graph()
     g.add_vertices(verts)
