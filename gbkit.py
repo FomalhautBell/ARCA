@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+from __future__ import annotations
+import argparse
+from pathlib import Path
+from typing import Dict, List
+import pandas as pd
+from Bio import SeqIO
+from Bio.Seq import Seq
+from Bio.SeqRecord import SeqRecord
+from Bio.SeqFeature import SeqFeature, FeatureLocation
+
+
+def infer_contig(gene_id: str, acc: str) -> str:
+    prefix = acc + "_"
+    core = gene_id[len(prefix):] if gene_id.startswith(prefix) else gene_id
+    return core.rsplit("_", 1)[0]
+
+
+def find_genome_file(acc_dir: Path, acc: str) -> Path | None:
+    for ext in (".fna", ".fna.gz", ".fasta", ".fasta.gz"):
+        fp = acc_dir / f"{acc}{ext}"
+        if fp.exists():
+            return fp
+    return None
+
+
+def load_proteins(fp: Path) -> Dict[str, Seq]:
+    if not fp.exists():
+        return {}
+    return {rec.id: rec.seq for rec in SeqIO.parse(str(fp), "fasta")}
+
+
+def load_genome(fp: Path) -> Dict[str, Seq]:
+    if not fp:
+        return {}
+    return {rec.id: rec.seq for rec in SeqIO.parse(str(fp), "fasta")}
+
+
+def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genomes: Dict[str, Seq], out_dir: Path) -> bool:
+    contig = row["contig"]
+    win_start = int(row["window_start"])
+    win_end = int(row["window_end"])
+    contig_key = f"{acc}_{contig}"
+    genome_seq = genomes.get(contig_key)
+    if genome_seq is None:
+        return False
+
+    genes_fp = acc_dir / f"{acc}_genes.tsv"
+    if not genes_fp.exists():
+        return False
+    df = pd.read_csv(genes_fp, sep="\t", dtype=str)
+    if "contig" not in df.columns:
+        df["contig"] = df["gene"].apply(lambda g: infer_contig(g, acc))
+    df["start"] = df["start"].astype(int)
+    df["end"] = df["end"].astype(int)
+    win_genes = df[(df["contig"] == contig) & (df["start"] >= win_start) & (df["end"] <= win_end)]
+    if win_genes.empty:
+        return False
+
+    sub_seq = genome_seq[win_start - 1:win_end]
+    record = SeqRecord(sub_seq, id=row["window_id"], description=f"Cluster {row['cluster_id']}")
+
+    features: List[SeqFeature] = []
+    for _, g in win_genes.iterrows():
+        start = int(g["start"]) - win_start
+        end = int(g["end"]) - win_start
+        loc = FeatureLocation(start, end)
+        quals = {
+            "locus_tag": g["gene"],
+            "product": g.get("annotation_description", ""),
+        }
+        prot = proteins.get(g["gene"])
+        if prot:
+            quals["translation"] = str(prot)
+        feat = SeqFeature(loc, type="CDS", qualifiers=quals)
+        features.append(feat)
+    record.features = features
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / f"{row['window_id']}.gbk"
+    SeqIO.write(record, out_path, "genbank")
+    return True
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="提取指定 cluster 的窗口并生成 GenBank 文件")
+    parser.add_argument("--input_root", required=True, help="预处理后的输入根目录")
+    parser.add_argument("--windows", required=True, help="windows.tsv 路径")
+    parser.add_argument("--cluster", required=True, help="要提取的 cluster_id，可用逗号分隔多个")
+    parser.add_argument("--output_dir", required=True, help="输出目录")
+    args = parser.parse_args()
+
+    clusters = {c.strip() for c in args.cluster.split(',') if c.strip()}
+    win_df = pd.read_csv(args.windows, sep="\t", dtype=str)
+    if "cluster_id" not in win_df.columns:
+        raise ValueError("windows.tsv 缺少 cluster_id 列")
+
+    target_df = win_df[win_df["cluster_id"].isin(clusters)]
+    success = 0
+    failed = 0
+    for _, row in target_df.iterrows():
+        win_id = row["window_id"]
+        acc = win_id.rsplit("_", 1)[0]
+        acc_dir = Path(args.input_root) / acc
+        genome_fp = find_genome_file(acc_dir, acc)
+        if genome_fp is None:
+            failed += 1
+            continue
+        proteins_fp = acc_dir / f"{acc}_proteins.faa"
+        proteins = load_proteins(proteins_fp)
+        genomes = load_genome(genome_fp)
+        out_dir = Path(args.output_dir) / "cluster" / str(row["cluster_id"])
+        if extract_window(row, acc_dir, acc, proteins, genomes, out_dir):
+            success += 1
+        else:
+            failed += 1
+    print(f"成功提取 {success} 个 windows, 失败 {failed} 个")
+
+
+if __name__ == "__main__":
+    main()
