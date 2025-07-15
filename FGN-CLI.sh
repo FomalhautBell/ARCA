@@ -50,7 +50,7 @@ usage() {
   echo -e "${BOLD}Usage:${RESET} $(basename "$0") -i INPUT_DIR -o OUTPUT_DIR [options]"
   echo
   echo -e "${BOLD}Required:${RESET}"
-  echo -e "  -i, --input     原始注释目录（含 *_genes.tsv, *_proteins.faa, *_mmseqs2.tsv）"
+  echo -e "  -i, --input     原始注释目录（含 *_genes.tsv, *_proteins.faa, 可选的 *.fna/fasta）"
   echo -e "  -o, --output    输出根目录（会在其中创建 results/）"
   echo
   echo -e "${BOLD}Options:${RESET}"

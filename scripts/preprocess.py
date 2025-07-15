@@ -15,7 +15,7 @@ from tqdm import tqdm
 
 __version__ = 'v0.3.4'
 
-FA_PAT  = re.compile(r'^>\s*(\S+)')
+FA_PAT  = re.compile(r'^>\s*([^\s#]+)')
 TSV_ID  = re.compile(r'^(\S+)')
 ACC_PAT = re.compile(r'^(GCA|GCF)_\d+\.\d+')
 
@@ -52,11 +52,14 @@ def add_prefix(line: str, acc: str, is_fasta: bool = False) -> str:
 
 def rewrite_file(fp: Path, acc: str, ftype: str) -> None:
     tmp = fp.with_suffix('.tmp')
+    fasta_types = {'faa', 'genome'}
+    header_first = ftype == 'genes'
     with fp.open('r', encoding='utf-8') as r, tmp.open('w', encoding='utf-8') as w:
-        header = r.readline()
-        w.write(header)
+        if header_first:
+            header = r.readline()
+            w.write(header)
         for line in r:
-            if ftype == 'faa':
+            if ftype in fasta_types:
                 w.write(add_prefix(line, acc, is_fasta=True))
             else:
                 w.write(add_prefix(line, acc))
@@ -70,14 +73,12 @@ def move_and_process(group: Dict[str, Path], acc: str, root: Path) -> None:
     mapping: Dict[str, Any] = {
         'genes':  (group.get('genes'),  subdir / f"{acc}_genes.tsv"),
         'faa':    (group.get('faa'),    subdir / f"{acc}_proteins.faa"),
-        'mmseqs': (group.get('mmseqs'), subdir / f"{acc}_mmseqs2.tsv"),
         'genome': (genome_src, subdir / f"{acc}{genome_ext}" if genome_src else None),
     }
     for ftype, (src, dst) in mapping.items():
         if src and dst:
             shutil.move(str(src), dst)
-            if ftype != 'genome':
-                rewrite_file(dst, acc, ftype)
+            rewrite_file(dst, acc, ftype)
 
 def collect(root: Path) -> Dict[str, Dict[str, Path]]:
     groups: Dict[str, Dict[str, Path]] = {}
