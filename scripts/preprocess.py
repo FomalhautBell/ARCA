@@ -100,6 +100,22 @@ def collect(root: Path) -> Dict[str, Dict[str, Path]]:
                 fp.unlink()
             except Exception:
                 pass
+    
+    invalid_accs = [acc for acc, grp in groups.items() if 'genes' not in grp]
+    for acc in invalid_accs:
+        grp = groups.pop(acc)
+        for fp in grp.values():
+            try:
+                fp.unlink()
+            except Exception:
+                pass
+        subdir = root / acc
+        if subdir.exists():
+            try:
+                shutil.rmtree(subdir)
+            except Exception:
+                pass
+
     return groups
 
 def main() -> None:
