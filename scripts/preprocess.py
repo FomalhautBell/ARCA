@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any
 from tqdm import tqdm
 
-__version__ = 'v0.3.3'
+__version__ = 'v0.3.4'
 
 FA_PAT  = re.compile(r'^>\s*(\S+)')
 TSV_ID  = re.compile(r'^(\S+)')
@@ -65,15 +65,19 @@ def rewrite_file(fp: Path, acc: str, ftype: str) -> None:
 def move_and_process(group: Dict[str, Path], acc: str, root: Path) -> None:
     subdir = root / acc
     subdir.mkdir(parents=True, exist_ok=True)
+    genome_src = group.get('genome')
+    genome_ext = ''.join(genome_src.suffixes) if genome_src else ''
     mapping: Dict[str, Any] = {
         'genes':  (group.get('genes'),  subdir / f"{acc}_genes.tsv"),
         'faa':    (group.get('faa'),    subdir / f"{acc}_proteins.faa"),
         'mmseqs': (group.get('mmseqs'), subdir / f"{acc}_mmseqs2.tsv"),
+        'genome': (genome_src, subdir / f"{acc}{genome_ext}" if genome_src else None),
     }
     for ftype, (src, dst) in mapping.items():
-        if src:
+        if src and dst:
             shutil.move(str(src), dst)
-            rewrite_file(dst, acc, ftype)
+            if ftype != 'genome':
+                rewrite_file(dst, acc, ftype)
 
 def collect(root: Path) -> Dict[str, Dict[str, Path]]:
     groups: Dict[str, Dict[str, Path]] = {}
@@ -81,12 +85,15 @@ def collect(root: Path) -> Dict[str, Dict[str, Path]]:
         if not fp.is_file():
             continue
         name = fp.name
+        low  = name.lower()
         if name.endswith('_genes.tsv'):
             groups.setdefault(guess_acc(name), {})['genes'] = fp
         elif name.endswith('_proteins.faa'):
             groups.setdefault(guess_acc(name), {})['faa'] = fp
         elif name.endswith('_mmseqs2.tsv'):
             groups.setdefault(guess_acc(name), {})['mmseqs'] = fp
+         elif low.endswith(('.fna', '.fna.gz', '.fasta', '.fasta.gz')):
+            groups.setdefault(guess_acc(name), {})['genome'] = fp
         else:
             try:
                 fp.unlink()
