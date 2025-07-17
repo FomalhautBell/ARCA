@@ -1,0 +1,3 @@
+# Rust building
+calc_weights_rs/target/
+__pycache__/
