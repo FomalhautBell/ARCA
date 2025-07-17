@@ -22,7 +22,6 @@ ACC_PAT_EXTRA = re.compile(r'^[A-Z]{2}(?:_|\s)?\d+\.\d+')
 PHAGE_PAT = re.compile(r'^([A-Za-z0-9]+(?:[_-]phage[_-][A-Za-z0-9]+))', re.I)
 
 def normalize_gid(gid: str, acc: str) -> str:
-    """Return gene ID with *acc* prefixed exactly once."""
     delim = '_'
     if gid.startswith(acc):
         if len(gid) > len(acc):
@@ -32,7 +31,7 @@ def normalize_gid(gid: str, acc: str) -> str:
     return f"{acc}{delim}{gid}" if gid else acc
 
 def guess_acc(filename: str) -> str:
-    stem = filename.replace(' ', '_')
+    stem = Path(filename).stem.replace(' ', '_')
     m = ACC_PAT.match(stem)
     if m:
         return m.group(0)
@@ -89,9 +88,7 @@ def move_and_process(group: Dict[str, Path], acc: str, root: Path) -> None:
             genome_ext = ''.join(suffixes[-2:])
         else:
             genome_ext = suffixes[-1] if suffixes else ''
-        m = re.match(rf'^({re.escape(acc)}(?:\.\d+)?)', genome_src.name)
-        if m:
-            genome_prefix = m.group(1)
+        genome_prefix = acc
     mapping: Dict[str, Any] = {
         'genes':  (group.get('genes'),  subdir / f"{acc}_genes.tsv"),
         'faa':    (group.get('faa'),    subdir / f"{acc}_proteins.faa"),
