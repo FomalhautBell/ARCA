@@ -50,10 +50,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RUST_MANIFEST="$SCRIPT_DIR/calc_weights_rs/Cargo.toml"
 RUST_BIN="$SCRIPT_DIR/calc_weights_rs/target/release/calc_weights_rs"
 if [[ ! -x "$RUST_BIN" ]]; then
-  echo -e "\033[0;34m[INFO]\033[0m 找不到 Rust 二进制文件，开始编译…"
+  info "找不到 Rust 二进制文件，开始编译..."
   cargo build --release --manifest-path "$RUST_MANIFEST" \
-    || { echo -e "\033[0;31m[ERROR]\033[0m Rust 编译失败，退出."; exit 1; }
-  echo -e "\033[0;32m[INFO]\033[0m Rust 编译成功。"
+    || { error " Rust 编译失败，退出，请检查编译器等相关配置。"; exit 1; }
+  info "Rust 编译成功！"
 fi
 
 usage() {
