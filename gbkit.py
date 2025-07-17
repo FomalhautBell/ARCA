@@ -17,7 +17,7 @@ from tqdm import tqdm
 
 def infer_contig(gene_id: str, acc: str) -> str:
     prefix = acc + "_"
-    core = gene_id[len(prefix):] if gene_id.startswith(prefix) else gene_id
+    core = gene_id[len(prefix) :] if gene_id.startswith(prefix) else gene_id
     return core.rsplit("_", 1)[0]
 
 
@@ -41,7 +41,7 @@ def load_genome(fp: Path) -> Dict[str, Seq]:
     return {rec.id: rec.seq for rec in SeqIO.parse(str(fp), "fasta")}
 
 
-def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genomes: Dict[str, Seq], out_dir: Path) -> bool:
+def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genomes: Dict[str, Seq], out_dir: Path,) -> bool:
     contig = row["contig"]
     win_start = int(row["window_start"])
     win_end = int(row["window_end"])
@@ -58,22 +58,36 @@ def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genom
         df["contig"] = df["gene"].apply(lambda g: infer_contig(g, acc))
     df["start"] = df["start"].astype(int)
     df["end"] = df["end"].astype(int)
-    win_genes = df[(df["contig"] == contig) & (df["start"] >= win_start) & (df["end"] <= win_end)]
+    if "strand" in df.columns:
+        df["strand"] = df["strand"].fillna("1").astype(int)
+    else:
+        df["strand"] = 1
+    df["annotation_description"] = df.get("annotation_description", "NA").fillna("NA")
+
+    win_genes = df[
+        (df["contig"] == contig) & (df["start"] >= win_start) & (df["end"] <= win_end)
+    ]
     if win_genes.empty:
         return False
 
-    sub_seq = genome_seq[win_start - 1:win_end]
-    record = SeqRecord(sub_seq, id=row["window_id"], description=f"Cluster {row['cluster_id']}")
+    sub_seq = genome_seq[win_start - 1 : win_end]
+    record = SeqRecord(
+        sub_seq, id=row["window_id"], description=f"Cluster {row['cluster_id']}"
+    )
     record.annotations.setdefault("molecule_type", "DNA")
 
     features: List[SeqFeature] = []
     for _, g in win_genes.iterrows():
         start = int(g["start"]) - win_start
         end = int(g["end"]) - win_start + 1
-        loc = FeatureLocation(start, end)
+        strand = int(g.get("strand", 1))
+        loc = FeatureLocation(start, end, strand=strand)
+        product = g.get("annotation_description", "NA")
+        if product == "NA" or product.lower() == "nan":
+            product = "CDS"
         quals = {
             "locus_tag": g["gene"],
-            "product": g.get("annotation_description", ""),
+            "product": product,
         }
         prot = proteins.get(g["gene"])
         if prot:
@@ -89,6 +103,7 @@ def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genom
     SeqIO.write(record, fasta_path, "fasta")
     return True
 
+
 def process_row(row: Dict[str, str], args) -> bool:
     win_id = row["window_id"]
     acc = win_id.rsplit("_", 1)[0]
@@ -99,8 +114,9 @@ def process_row(row: Dict[str, str], args) -> bool:
     proteins_fp = acc_dir / f"{acc}_proteins.faa"
     proteins = load_proteins(proteins_fp)
     genomes = load_genome(genome_fp)
-    out_dir = Path(args.output_dir) / "cluster" / str(row["cluster_id"])
+    out_dir = Path(args.output_dir) / f"cluster_{row['cluster_id']}"
     return extract_window(row, acc_dir, acc, proteins, genomes, out_dir)
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="提取指定 cluster 的窗口并生成 GenBank 文件")
@@ -112,7 +128,7 @@ def main() -> None:
     parser.add_argument("--output_dir", required=True, help="输出目录")
     args = parser.parse_args()
 
-    clusters = {c.strip() for c in args.cluster.split(',') if c.strip()}
+    clusters = {c.strip() for c in args.cluster.split(",") if c.strip()}
     win_df = pd.read_csv(args.windows, sep="\t", dtype=str)
     if "cluster_id" not in win_df.columns:
         raise ValueError("windows.tsv 缺少 cluster_id 列")

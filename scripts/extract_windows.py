@@ -47,7 +47,7 @@ def process_accession(acc_dir: Path, mode: str) -> int:
     df['annotation_description'] = df['annotation_description'].fillna('')
     df['is_anchor'] = df['annotation_description'].str.contains(LYSIS_PAT, regex=True, na=False)
 
-    win = 5 if mode == 'mini' else 15
+    win = 2 if mode == 'mini' else 15
     dedup_dist = win * 2
     records = []
 

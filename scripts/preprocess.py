@@ -18,19 +18,33 @@ __version__ = 'v0.4.0-beta1'
 FA_PAT  = re.compile(r'^>\s*([^\s#]+)')
 TSV_ID  = re.compile(r'^(\S+)')
 ACC_PAT = re.compile(r'^(GCA|GCF)_\d+\.\d+')
+ACC_PAT_EXTRA = re.compile(r'^[A-Z]{2}(?:_|\s)?\d+\.\d+')
+PHAGE_PAT = re.compile(r'^([A-Za-z0-9]+(?:[_-]phage[_-][A-Za-z0-9]+))', re.I)
+
+def normalize_gid(gid: str, acc: str) -> str:
+    """Return gene ID with *acc* prefixed exactly once."""
+    delim = '_'
+    if gid.startswith(acc):
+        if len(gid) > len(acc):
+            delim = gid[len(acc)]
+        gid = re.sub(rf'^(?:{re.escape(acc)}(?:_|\|))+', '', gid)
+        gid = gid.lstrip('_|')
+    return f"{acc}{delim}{gid}" if gid else acc
 
 def guess_acc(filename: str) -> str:
-    stem = filename.split('.')[0]
-    m = ACC_PAT.match(filename)
+    stem = filename.replace(' ', '_')
+    m = ACC_PAT.match(stem)
     if m:
         return m.group(0)
+    m = ACC_PAT_EXTRA.match(stem)
+    if m:
+        return m.group(0).replace(' ', '_')
+    m = PHAGE_PAT.match(stem)
+    if m:
+        return m.group(1)
     if '_' in stem:
         return stem.split('_')[0]
     return stem
-
-def already_prefixed(gid: str, acc: str) -> bool:
-    core = re.split(r'[_|]', gid, maxsplit=1)[0]
-    return core == acc
 
 def add_prefix(line: str, acc: str, is_fasta: bool = False) -> str:
     if is_fasta:
@@ -38,17 +52,15 @@ def add_prefix(line: str, acc: str, is_fasta: bool = False) -> str:
         if not m:
             return line
         gid = m.group(1)
-        if already_prefixed(gid, acc):
-            return line
-        return f">{acc}_{gid}{line[m.end():]}"
+        new_id = normalize_gid(gid, acc)
+        return f">{new_id}{line[m.end():]}"
     else:
         m = TSV_ID.match(line)
         if not m:
             return line
         gid = m.group(1)
-        if already_prefixed(gid, acc):
-            return line
-        return f"{acc}_{gid}{line[m.end():]}"
+        new_id = normalize_gid(gid, acc)
+        return f"{new_id}{line[m.end():]}"
 
 def rewrite_file(fp: Path, acc: str, ftype: str) -> None:
     tmp = fp.with_suffix('.tmp')
@@ -69,11 +81,21 @@ def move_and_process(group: Dict[str, Path], acc: str, root: Path) -> None:
     subdir = root / acc
     subdir.mkdir(parents=True, exist_ok=True)
     genome_src = group.get('genome')
-    genome_ext = ''.join(genome_src.suffixes) if genome_src else ''
+    genome_ext = ''
+    genome_prefix = acc
+    if genome_src:
+        suffixes = genome_src.suffixes
+        if len(suffixes) > 1 and suffixes[-1] == '.gz':
+            genome_ext = ''.join(suffixes[-2:])
+        else:
+            genome_ext = suffixes[-1] if suffixes else ''
+        m = re.match(rf'^({re.escape(acc)}(?:\.\d+)?)', genome_src.name)
+        if m:
+            genome_prefix = m.group(1)
     mapping: Dict[str, Any] = {
         'genes':  (group.get('genes'),  subdir / f"{acc}_genes.tsv"),
         'faa':    (group.get('faa'),    subdir / f"{acc}_proteins.faa"),
-        'genome': (genome_src, subdir / f"{acc}{genome_ext}" if genome_src else None),
+        'genome': (genome_src, subdir / f"{genome_prefix}{genome_ext}" if genome_src else None),
     }
     for ftype, (src, dst) in mapping.items():
         if src and dst:
