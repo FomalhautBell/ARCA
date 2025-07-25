@@ -20,15 +20,17 @@ TSV_ID  = re.compile(r'^(\S+)')
 ACC_PAT = re.compile(r'^(GCA|GCF)_\d+\.\d+')
 ACC_PAT_EXTRA = re.compile(r'^[A-Z]{2}(?:_|\s)?\d+\.\d+')
 PHAGE_PAT = re.compile(r'^([A-Za-z0-9]+(?:[_-]phage[_-][A-Za-z0-9]+))', re.I)
+fasta_types = ['faa', 'genome']
+tsv_types   = ['genes']
 
 def normalize_gid(gid: str, acc: str) -> str:
-    delim = '_'
-    if gid.startswith(acc):
-        if len(gid) > len(acc):
-            delim = gid[len(acc)]
-        gid = re.sub(rf'^(?:{re.escape(acc)}(?:_|\|))+', '', gid)
-        gid = gid.lstrip('_|')
-    return f"{acc}{delim}{gid}" if gid else acc
+    stripped = re.sub(rf'^(?:{re.escape(acc)}[_|])+', '', gid)
+    stripped = stripped.lstrip('_|').replace('|', '_')
+    if not stripped or stripped == acc:
+        return acc
+    else:
+        return f"{acc}_{stripped}"
+
 
 def guess_acc(filename: str) -> str:
     stem = Path(filename).stem.replace(' ', '_')

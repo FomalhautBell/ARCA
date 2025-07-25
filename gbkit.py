@@ -16,10 +16,19 @@ from tqdm import tqdm
 
 
 def infer_contig(gene_id: str, acc: str) -> str:
-    prefix = acc + "_"
-    core = gene_id[len(prefix) :] if gene_id.startswith(prefix) else gene_id
-    return core.rsplit("_", 1)[0]
-
+    if gene_id.startswith(f"{acc}_"):
+        rest = gene_id[len(acc) + 1 :]
+        if "_" not in rest:
+            return acc
+        return rest.rsplit("_", 1)[0]
+    if gene_id.startswith(f"{acc}|"):
+        rest = gene_id.split("|", 1)[1]
+        if "_" not in rest:
+            return acc
+        return rest.rsplit("_", 1)[0]
+    if "_" in gene_id:
+        return gene_id.rsplit("_", 1)[0]
+    return gene_id
 
 def find_genome_file(acc_dir: Path, acc: str) -> Path | None:
     for ext in (".fna", ".fna.gz", ".fasta", ".fasta.gz"):
@@ -44,10 +53,12 @@ def load_genome(fp: Path) -> Dict[str, Seq]:
 def extract_window(row, acc_dir: Path, acc: str, proteins: Dict[str, Seq], genomes: Dict[str, Seq], out_dir: Path,) -> bool:
     contig = row["contig"]
     win_start = int(row["window_start"])
-    win_end = int(row["window_end"])
-    contig_key = f"{acc}_{contig}"
-    genome_seq = genomes.get(contig_key)
-    if genome_seq is None:
+    win_end   = int(row["window_end"])
+    for ck in (f"{acc}_{contig}", f"{acc}|{contig}", contig):
+        genome_seq = genomes.get(ck)
+        if genome_seq:
+            break
+    else:
         return False
 
     genes_fp = acc_dir / f"{acc}_genes.tsv"
