@@ -43,7 +43,7 @@ ALPHA=0.07
 NU=3
 THRESHOLD=0.15
 CHUNKSIZE=10000
-VERSION="v0.4.0-beta3"
+VERSION="v0.4.1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 

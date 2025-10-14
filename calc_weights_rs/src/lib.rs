@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::f64;
+use rayon::prelude::*;
 use pyo3::prelude::*;
 
 const UNM: &str = "UNMAPPED";
@@ -35,29 +36,34 @@ fn s_strict(
     alpha: f64,
     nu: f64,
 ) -> f64 {
-    let mut overlap: Vec<(usize, usize)> = Vec::new();
-    for (gi, tag_i) in tags_i.iter().enumerate() {
-        for (gj, tag_j) in tags_j.iter().enumerate() {
-            if tags_overlap(tag_i, tag_j, alpha) > 0.0 {
-                overlap.push((gi, gj));
-            }
-        }
-    }
-    if overlap.is_empty() {
+    let (num, sum_pos, overlap_len) = tags_i
+        .par_iter()
+        .enumerate()
+        .map(|(gi, tag_i)| {
+            tags_j
+                .iter()
+                .enumerate()
+                .fold((0.0, 0.0, 0usize), |mut acc, (gj, tag_j)| {
+                    let ol = tags_overlap(tag_i, tag_j, alpha);
+                    if ol > 0.0 {
+                        let d = (pos_i[gi] - pos_j[gj]).abs();
+                        let lam = lambda_d(d, mode, nu);
+                        acc.0 += ol * lam;
+                        acc.1 += d as f64;
+                        acc.2 += 1;
+                    }
+                    acc
+                })
+        })
+        .reduce(|| (0.0, 0.0, 0usize), |a, b| (a.0 + b.0, a.1 + b.1, a.2 + b.2));
+
+    if overlap_len == 0 {
         return 0.0;
     }
-    let mut num = 0.0;
-    let mut sum_pos = 0.0;
-    for (gi, gj) in &overlap {
-        let ol = tags_overlap(&tags_i[*gi], &tags_j[*gj], alpha);
-        let d = (pos_i[*gi] - pos_j[*gj]).abs();
-        let lam = lambda_d(d, mode, nu);
-        num += ol * lam;
-        sum_pos += d as f64;
-    }
-    let omega = num / (overlap.len() as f64);
-    let cov = overlap.len() as f64 / ((tags_i.len() as f64 * tags_j.len() as f64).sqrt());
-    let pi = (-sum_pos / (beta * (overlap.len() as f64))).exp();
+
+    let omega = num / (overlap_len as f64);
+    let cov = overlap_len as f64 / ((tags_i.len() as f64 * tags_j.len() as f64).sqrt());
+    let pi = (-sum_pos / (beta * (overlap_len as f64))).exp();
     (omega.powf(gamma)) * (cov.powf((1.0 - gamma) / 2.0)) * (pi.powf((1.0 - gamma) / 2.0))
 }
 
