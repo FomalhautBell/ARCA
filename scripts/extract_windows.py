@@ -16,10 +16,14 @@ LYSIS_PAT = re.compile(
     r"SLT|Lyt[A-Z]?|Cwl[A-Z]?|Atl[A-Z]?)",
     flags=re.I
 )
-
+fasta_types = {'faa'}
+tsv_types   = {'genes'}
+ 
 def infer_contig(gene_id: str, acc: str) -> str:
     prefix = acc + '_'
     core = gene_id[len(prefix):] if gene_id.startswith(prefix) else gene_id
+    if '_' not in core:
+        return acc
     return core.rsplit('_', 1)[0]
 
 def process_accession(acc_dir: Path, mode: str) -> int:

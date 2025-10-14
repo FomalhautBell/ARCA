@@ -13,22 +13,39 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any
 from tqdm import tqdm
 
-__version__ = 'v0.4.0-beta1'
+__version__ = 'v0.4.1'
 
 FA_PAT  = re.compile(r'^>\s*([^\s#]+)')
 TSV_ID  = re.compile(r'^(\S+)')
 ACC_PAT = re.compile(r'^(GCA|GCF)_\d+\.\d+')
+IMGVR_ID_PAT = re.compile(r'(IMGVR_UViG_\d+_\d+)', re.I)
+STATION_NODE_PAT = re.compile(
+    r'^(Station\d+_[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)_NODE_(\d+)'
+    r'(?:_length_(\d+))?'
+    r'(?:_cov_([0-9.]+))?$',
+    re.I
+)
 ACC_PAT_EXTRA = re.compile(r'^[A-Z]{2}(?:_|\s)?\d+\.\d+')
 PHAGE_PAT = re.compile(r'^([A-Za-z0-9]+(?:[_-]phage[_-][A-Za-z0-9]+))', re.I)
+fasta_types = ['faa', 'genome']
+tsv_types   = ['genes']
 
 def normalize_gid(gid: str, acc: str) -> str:
-    delim = '_'
-    if gid.startswith(acc):
-        if len(gid) > len(acc):
-            delim = gid[len(acc)]
-        gid = re.sub(rf'^(?:{re.escape(acc)}(?:_|\|))+', '', gid)
-        gid = gid.lstrip('_|')
-    return f"{acc}{delim}{gid}" if gid else acc
+    stripped = re.sub(rf'^(?:{re.escape(acc)}[_|])+', '', gid)
+    stripped = stripped.lstrip('_|').replace('|', '_')
+    if not stripped or stripped == acc:
+        return acc
+    else:
+        return f"{acc}_{stripped}"
+
+def sanitize_id(gid: str) -> str:
+    m = IMGVR_ID_PAT.search(gid)
+    if m:
+        return m.group(1)
+    if '|' in gid:
+        gid = gid.split('|', 1)[0]
+    return gid
+
 
 def guess_acc(filename: str) -> str:
     stem = Path(filename).stem.replace(' ', '_')
@@ -39,6 +56,12 @@ def guess_acc(filename: str) -> str:
     if m:
         return m.group(0).replace(' ', '_')
     m = PHAGE_PAT.match(stem)
+    if m:
+        return m.group(1)
+    m = STATION_NODE_PAT.match(stem)
+    if m:
+        return f"{m.group(1)}_NODE_{m.group(2)}"
+    m = IMGVR_ID_PAT.search(stem)
     if m:
         return m.group(1)
     if '_' in stem:

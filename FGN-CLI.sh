@@ -43,8 +43,18 @@ ALPHA=0.07
 NU=3
 THRESHOLD=0.15
 CHUNKSIZE=10000
-VERSION="v0.4.0-beta1"
+VERSION="v0.4.1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+
+RUST_MANIFEST="$SCRIPT_DIR/calc_weights_rs/Cargo.toml"
+RUST_BIN="$SCRIPT_DIR/calc_weights_rs/target/release/calc_weights_rs"
+if [[ ! -x "$RUST_BIN" ]]; then
+  info "找不到 Rust 二进制文件，开始编译..."
+  cargo build --release --manifest-path "$RUST_MANIFEST" \
+    || { error " Rust 编译失败，退出，请检查编译器等相关配置。"; exit 1; }
+  info "Rust 编译成功！"
+fi
 
 usage() {
   echo -e "${BOLD}Usage:${RESET} $(basename "$0") -i INPUT_DIR -o OUTPUT_DIR [options]"

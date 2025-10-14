@@ -11,6 +11,15 @@ from tqdm import tqdm
 import igraph as ig
 from functools import partial
 from itertools import combinations, islice
+import sys
+release_dir = Path(__file__).resolve().parent.parent / 'calc_weights_rs' / 'target' / 'release'
+if release_dir.exists():
+    sys.path.insert(0, str(release_dir))
+
+try:
+    from calc_weights_rs import score_pair as rust_score_pair
+except Exception:
+    rust_score_pair = None
 
 UNM = 'UNMAPPED'
 
@@ -100,7 +109,19 @@ def worker(chunk: List[Tuple[int,int]], wins, gamma, beta, mode, alpha, nu):
     local_edges = []
     local_weights = []
     for i, j in chunk:
-        score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
+        if rust_score_pair:
+            genes_i, tags_i, pos_i = wins[i]
+            genes_j, tags_j, pos_j = wins[j]
+            tags_i_list = [list(tags_i[g]) for g in genes_i]
+            pos_i_list = [pos_i[g] for g in genes_i]
+            tags_j_list = [list(tags_j[g]) for g in genes_j]
+            pos_j_list = [pos_j[g] for g in genes_j]
+            try:
+                score = rust_score_pair(tags_i_list, pos_i_list, tags_j_list, pos_j_list, gamma, beta, mode, alpha, nu,)
+            except Exception:
+                score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
+        else:
+            score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
         if score > 0:
             local_edges.append((i, j))
             local_weights.append(score)
