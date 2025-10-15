@@ -1,3 +1,5 @@
+#![allow(unsafe_op_in_unsafe_fn)]
+
 use std::collections::HashSet;
 use std::f64;
 use rayon::prelude::*;
@@ -91,7 +93,7 @@ fn score_pair(
 }
 
 #[pymodule]
-fn calc_weights_rs(_py: Python, m: &PyModule) -> PyResult<()> {
+fn calc_weights_rs(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(score_pair, m)?)?;
     Ok(())
 }

@@ -8,7 +8,7 @@ name = "calc_weights_rs"
 crate-type = ["cdylib"]
 
 [dependencies]
-pyo3 = { version = "0.21", features = ["extension-module"] }
+pyo3 = { version = "0.22", features = ["extension-module"] }
 hashbrown = "0.14"
 lazy_static = "1.4"
 rayon = "1.8"

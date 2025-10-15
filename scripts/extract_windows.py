@@ -9,11 +9,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from tqdm import tqdm
 
 LYSIS_PAT = re.compile(
-    r"(?:holin|endolysin|lysin|lysozyme|lyz|autolysin|amidase|muramidase|"
-    r"muraminidase|peptidase|amidotransferase|bacteriocin|"
-    r"murein hydrolase|endoglucosaminidase|spanin|transglycosylase|"
-    r"lytic transglycosylase|CHAP|NlpC|M23|M15|M37|GH23|GH73|GH108|"
-    r"SLT|Lyt[A-Z]?|Cwl[A-Z]?|Atl[A-Z]?)",
+    r"(?:YvrJ|linocin|CFP29|phage.*primase|DUF2163|Transposase|p15|PC4|Terminase.*RNAseH|RNA.*polymerase.*inhibitor|SoxR|endonuclease.*VII|phosphoesterase|SbcD|Mre11|DUF3310|phage.*terminase|PBSX|tail.*tape.*measure|major.*capsid|P2.*family|holin.*T7|phage.*endonuclease.*I|phage.*capsid|CwlA|amidase|toxin.*antitoxin.*inhibitor|Gp4\.5|HNH.*endonuclease|DNA.*directed.*RNA.*polymerase|DNA.*primase|DNA.*polymerase.*I|DNA.*packaging|DNA.*methyltransferase|Dam|DNA.*ligase|D-alanyl-D-alanine.*carboxypeptidase|gene.*5\.5|Rz.*lysis|holin.*HP1|ABC.*bacteriocin|exonuclease|resolvase)",
     flags=re.I
 )
 fasta_types = {'faa'}
