@@ -41,10 +41,11 @@ GAMMA=0.7
 BETA=6
 ALPHA=0.07
 NU=3
-THRESHOLD=0.15
-CHUNKSIZE=10000
-VERSION="v0.4.1"
+THRESHOLD=0.05
+CHUNKSIZE=80000
+VERSION="v0.5-beta"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+KEEP_ZARR=false
 
 
 RUST_MANIFEST="$SCRIPT_DIR/calc_weights_rs/Cargo.toml"
@@ -53,7 +54,7 @@ if [[ ! -x "$RUST_BIN" ]]; then
   info "找不到 Rust 二进制文件，开始编译..."
   cargo build --release --manifest-path "$RUST_MANIFEST" \
     || { error " Rust 编译失败，退出，请检查编译器等相关配置。"; exit 1; }
-  info "Rust 编译成功！"
+  info "Rust 编译成功。"
 fi
 
 usage() {
@@ -72,6 +73,7 @@ usage() {
   echo -e "      --nu        plus 模式 ν [默认: $NU]"
   echo -e "      --threshold 保留边权前百分位 [默认: $THRESHOLD]"
   echo -e "      --chunksize 聚类块大小 [默认: $CHUNKSIZE]"
+  echo -e "      --keep-zarr 保留 calc_weights 生成的 edges.zarr [默认: 删除]"
   echo -e "  -h, --help      显示此帮助并退出"
   exit 0
 }
@@ -100,6 +102,7 @@ fi
 
 RESULT_DIR="$OUTPUT_DIR/results"
 mkdir -p "$RESULT_DIR/logs"
+EDGE_STORE="$RESULT_DIR/edges.zarr"
 
 PIPELINE_START=$(date +%s)
 info "FGN-CLI 版本: ${YELLOW}$VERSION${RESET}"
@@ -109,9 +112,31 @@ info "${GREEN}[0/5]${RESET} 检测预处理标记..."
 INPUT_BASENAME=$(basename "$INPUT_DIR")
 MARKER_FILE="$INPUT_DIR/FGN_preprocessed.json"
 if [[ -f "$MARKER_FILE" ]]; then
-  info "检测到标记 ${MARKER_FILE}，跳过预处理"
-else
-  info "${GREEN}[1/5]${RESET} 执行预处理与重命名..."
+  info "检测到标记 ${MARKER_FILE}"
+  info "标记文件内容如下："
+  MARKER_PATH="$MARKER_FILE" python3 - <<'PY'
+import json, os, pathlib
+path = pathlib.Path(os.environ['MARKER_PATH'])
+try:
+    data = json.loads(path.read_text(encoding='utf-8'))
+except Exception as exc:  # noqa: BLE001
+    print(f"[WARN] 无法解析 {path.name}: {exc}")
+else:
+    print(json.dumps(data, ensure_ascii=False, indent=2))
+PY
+  if ! read -r -p "是否重新执行预处理? [y/N]: " REPLY; then
+    REPLY="n"
+  fi
+  if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+    info "用户选择重新执行预处理"
+    STEP_START=$(date +%s)
+    python3 "$SCRIPT_DIR/scripts/preprocess.py" \
+      --input_dir "$INPUT_DIR" \
+      --threads "$THREADS"
+    info_timed "$STEP_START" "${GREEN}[1/5]${RESET} Step 1 完成"
+  else
+    info "保留现有预处理结果"
+  fi
   STEP_START=$(date +%s)
   python3 "$SCRIPT_DIR/scripts/preprocess.py" \
     --input_dir "$INPUT_DIR" \
@@ -130,7 +155,7 @@ info_timed "$STEP_START" "${GREEN}[2/5]${RESET} Step 2 完成"
 info "删除原始输入目录下的中间窗口文件 *_calc_windows.tsv …"
 find "$INPUT_DIR" -maxdepth 2 -type f -name "*_calc_windows.tsv" -delete
 
-info "${GREEN}[3/5]${RESET} 计算归一化加权边权 (S_strict)..."
+info "${GREEN}[3/5]${RESET} 计算归一化加权边权 (S_strict)，写入稀疏 Zarr 存储..."
 STEP_START=$(date +%s)
 python3 "$SCRIPT_DIR/scripts/calc_weights.py" \
   --windows_file "$RESULT_DIR/calc_windows.tsv" \
@@ -142,7 +167,7 @@ python3 "$SCRIPT_DIR/scripts/calc_weights.py" \
   --nu "$NU" \
   --threads "$THREADS" \
   --chunksize "$CHUNKSIZE" \
-  --output "$RESULT_DIR/edges.tsv"
+  --output "$EDGE_STORE"
 info_timed "$STEP_START" "${GREEN}[3/5]${RESET} Step 3 完成"
 info "删除全局 calc_windows.tsv …"
 rm -f "$RESULT_DIR/calc_windows.tsv"
@@ -150,20 +175,31 @@ rm -f "$RESULT_DIR/calc_windows.tsv"
 info "${GREEN}[4/5]${RESET} 运行 Leiden-CPM 聚类..."
 STEP_START=$(date +%s)
 python3 "$SCRIPT_DIR/scripts/run_leiden.py" \
-  --edge_file "$RESULT_DIR/edges.tsv" \
+  --edge_store "$EDGE_STORE" \
   --gamma "$GAMMA" \
   --threshold "$THRESHOLD" \
-  --threads "$THREADS" \
   --out_prefix "$RESULT_DIR/leiden_cpm"
 info_timed "$STEP_START" "${GREEN}[4/5]${RESET} Step 4 完成"
-EDGES_COUNT=$(wc -l < "$RESULT_DIR/edges.tsv")
+EDGES_COUNT=$(EDGE_STORE_PATH="$EDGE_STORE" python3 - <<'PY'
+import os
+import zarr
+from pathlib import Path
+store = zarr.open_group(Path(os.environ['EDGE_STORE_PATH']), mode='r')
+meta = store.attrs.get('metadata', {})
+print(meta.get('edges', int(store['weight'].shape[0])))
+PY
+)
 info "合并聚类结果到 windows.tsv ..."
 python3 "$SCRIPT_DIR/scripts/merge_clusters.py" \
   --windows "$RESULT_DIR/windows.tsv" \
   --clusters "$RESULT_DIR/windows_to_clusters.tsv"
 rm -f "$RESULT_DIR/windows_to_clusters.tsv" "$RESULT_DIR/leiden_cpm_clusters.tsv"
-info "删除中间文件 edges.tsv …"
-rm -f "$RESULT_DIR/edges.tsv"
+if [[ "$KEEP_ZARR" == false ]]; then
+  info "删除中间文件 edges.zarr …"
+  rm -rf "$EDGE_STORE"
+else
+  info "保留中间文件 edges.zarr 以供后续使用"
+fi
 
 info "${GREEN}[5/5]${RESET} 汇总并输出结果..."
 WINDOWS_COUNT=$(wc -l < "$RESULT_DIR/windows.tsv")

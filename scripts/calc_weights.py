@@ -2,16 +2,24 @@
 # -*- coding: utf-8 -*-
 
 from __future__ import annotations
-import argparse, os, math
-from pathlib import Path
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from typing import List, Tuple, Dict, Set
-import pandas as pd
-from tqdm import tqdm
-import igraph as ig
+import argparse
+import heapq
+import math
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor
 from functools import partial
 from itertools import combinations, islice
-import sys
+from pathlib import Path
+from typing import Dict, List, Sequence, Set, Tuple
+
+import numpy as np
+import pandas as pd
+import zarr
+from numcodecs import Blosc
+import pandas as pd
+from tqdm import tqdm
+
 release_dir = Path(__file__).resolve().parent.parent / 'calc_weights_rs' / 'target' / 'release'
 if release_dir.exists():
     sys.path.insert(0, str(release_dir))
@@ -127,6 +135,51 @@ def worker(chunk: List[Tuple[int,int]], wins, gamma, beta, mode, alpha, nu):
             local_weights.append(score)
     return local_edges, local_weights
 
+def _create_store(out_path: Path, chunk_size: int, window_ids: Sequence[str]) -> Tuple[zarr.Group, zarr.Array, zarr.Array, zarr.Array]:
+    compressor = Blosc(cname='zstd', clevel=5, shuffle=Blosc.BITSHUFFLE)
+    group = zarr.open_group(out_path, mode='w')
+    group.attrs['format'] = 'FGN-edge-store'
+    group.attrs['directed'] = False
+    group.attrs['dtype'] = 'float32'
+    group.attrs['chunksize'] = chunk_size
+    src_ds = group.create_dataset(
+        'src',
+        shape=(0,),
+        chunks=(chunk_size,),
+        dtype='i4',
+        compressor=compressor,
+    )
+    dst_ds = group.create_dataset(
+        'dst',
+        shape=(0,),
+        chunks=(chunk_size,),
+        dtype='i4',
+        compressor=compressor,
+    )
+    weight_ds = group.create_dataset(
+        'weight',
+        shape=(0,),
+        chunks=(chunk_size,),
+        dtype='f4',
+        compressor=compressor,
+    )
+    max_len = max((len(wid) for wid in window_ids), default=1)
+    group.create_dataset(
+        'window_ids',
+        data=np.asarray(window_ids, dtype=f'U{max_len}'),
+        compressor=compressor,
+    )
+    return group, src_ds, dst_ds, weight_ds
+
+
+def _append(ds: zarr.Array, values: np.ndarray) -> None:
+    if not len(values):
+        return
+    old_size = ds.shape[0]
+    ds.resize(old_size + len(values))
+    ds[old_size:old_size + len(values)] = values
+
+
 def main():
     parser = argparse.ArgumentParser(description='FGN 边权计算')
     parser.add_argument('--input_root', required=True, help='annotate 根目录')
@@ -160,32 +213,67 @@ def main():
 
     chunks = batched(pairs_iter, args.chunksize)
     worker_fn = partial(worker, wins=wins, gamma=args.gamma, beta=args.beta, mode=args.mode, alpha=args.alpha, nu=args.nu,)
-    edges: List[Tuple[int,int]] = []
-    weights: List[float] = []
-    with ProcessPoolExecutor(max_workers=args.threads) as pool:
-        for e, w in tqdm(pool.map(worker_fn, chunks), total=total_chunks, desc='计算边权', unit='块',):
-            edges.extend(e)
-            weights.extend(w)
-
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with out.open('w') as fh:
-        fh.write('src\tdst\tweight\n')
-        for (i, j), score in zip(edges, weights):
-           src_id = window_ids[i]
-           dst_id = window_ids[j]
-           fh.write(f"{src_id}\t{dst_id}\t{score}\n")
+    store, src_ds, dst_ds, weight_ds = _create_store(out, args.chunksize, window_ids)
 
-    g = ig.Graph(edges, directed=False)
-    g.es['weight'] = weights
-    print(f"边权已写出: {out}")
-    print(f"图节点数: {g.vcount()}")
-    print(f"图边数: {g.ecount()}")
-    if weights:
-        top5 = sorted(weights, reverse=True)[:5]
-        bottom5 = sorted([w for w in weights if w>0])[:5]
-        print("最大边权 Top 5:", top5)
-        print("最小非零边权 Bottom 5:", bottom5)
+    unique_vertices: Set[int] = set()
+    total_edges = 0
+    top_heap: List[float] = []
+    bottom_heap: List[float] = []
+
+    with ProcessPoolExecutor(max_workers=args.threads) as pool:
+        for edges_chunk, weights_chunk in tqdm(
+            pool.map(worker_fn, chunks),
+            total=total_chunks,
+            desc='计算边权',
+            unit='块',
+        ):
+            if not edges_chunk:
+                continue
+            src_idx = np.fromiter((i for i, _ in edges_chunk), dtype=np.int32)
+            dst_idx = np.fromiter((j for _, j in edges_chunk), dtype=np.int32)
+            weight_arr = np.asarray(weights_chunk, dtype=np.float32)
+            _append(src_ds, src_idx)
+            _append(dst_ds, dst_idx)
+            _append(weight_ds, weight_arr)
+            unique_vertices.update(src_idx.tolist())
+            unique_vertices.update(dst_idx.tolist())
+            total_edges += len(weights_chunk)
+            for w in weight_arr:
+                if w <= 0:
+                    continue
+                if len(top_heap) < 5:
+                    heapq.heappush(top_heap, float(w))
+                else:
+                    if w > top_heap[0]:
+                        heapq.heapreplace(top_heap, float(w))
+                if len(bottom_heap) < 5:
+                    heapq.heappush(bottom_heap, -float(w))
+                else:
+                    if -float(w) > bottom_heap[0]:
+                        heapq.heapreplace(bottom_heap, -float(w))
+
+    index_path = out.parent / 'window_index.tsv'
+    with index_path.open('w') as idx_fh:
+        idx_fh.write('index\twindow_id\n')
+        for idx, wid in enumerate(window_ids):
+            idx_fh.write(f"{idx}\t{wid}\n")
+
+    metadata = {
+        'nodes': len(window_ids),
+        'edges': int(total_edges),
+        'unique_vertices': len(unique_vertices),
+    }
+    store.attrs['metadata'] = metadata
+    print(f"边权稀疏矩阵已写出: {out}")
+    print(f"唯一节点数: {metadata['unique_vertices']}")
+    print(f"总边数: {metadata['edges']}")
+    if top_heap:
+        top5 = sorted(top_heap, reverse=True)
+        bottom5 = sorted((-x for x in bottom_heap))
+        print("最大边权 Top 5:", [round(x, 6) for x in top5])
+        print("最小非零边权 Bottom 5:", [round(x, 6) for x in bottom5])
     else:
         print("无有效边权可展示")
 
