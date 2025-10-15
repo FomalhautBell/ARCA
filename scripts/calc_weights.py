@@ -6,10 +6,13 @@ import argparse
 import heapq
 import math
 import os
+import sqlite3
 import sys
-from concurrent.futures import ProcessPoolExecutor
+import tempfile
+from collections import defaultdict
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from functools import partial
-from itertools import combinations, islice
+from itertools import combinations
 from pathlib import Path
 from typing import Dict, List, Sequence, Set, Tuple
 
@@ -89,29 +92,15 @@ def load_all_windows(tsv_path: Path) -> Tuple[List[Tuple[List[str], Dict[str, Se
         windows.append((genes, tag_map, pos_map))
     return windows, window_ids
 
-def build_inverted_pairs(wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]) -> Set[Tuple[int, int]]:
-    """Generate candidate window pairs using an inverted index excluding UNMAPPED."""
-    tag_to_windows: Dict[str, Set[int]] = {}
+def build_tag_index(wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]) -> Dict[str, Set[int]]:
+    tag_to_windows: Dict[str, Set[int]] = defaultdict(set)
     for idx, (_, tag_map, _) in enumerate(wins):
         tags = set()
         for tag_set in tag_map.values():
             tags.update(t for t in tag_set if t != UNM)
         for tag in tags:
-            tag_to_windows.setdefault(tag, set()).add(idx)
-
-    pairs: Set[Tuple[int, int]] = set()
-    for win_ids in tag_to_windows.values():
-        ids = sorted(win_ids)
-        pairs.update(combinations(ids, 2))
-    return pairs
-
-def batched(iterable, batch_size: int):
-    it = iter(iterable)
-    while True:
-        batch = list(islice(it, batch_size))
-        if not batch:
-            break
-        yield batch
+            tag_to_windows[tag].add(idx)
+    return tag_to_windows
 
 def worker(chunk: List[Tuple[int,int]], wins, gamma, beta, mode, alpha, nu):
     local_edges = []
@@ -198,20 +187,7 @@ def main():
     n = len(wins)
     print(f"窗口总数: {n}")
 
-    pair_set = build_inverted_pairs(wins)
-    pairs_iter = sorted(pair_set)
-    total_pairs = len(pairs_iter)
-    total_chunks = math.ceil(total_pairs / args.chunksize)
-
-    def batched(it, size):
-        it = iter(it)
-        while True:
-            block = list(islice(it, size))
-            if not block:
-                break
-            yield block
-
-    chunks = batched(pairs_iter, args.chunksize)
+    tag_index = build_tag_index(wins)
     worker_fn = partial(worker, wins=wins, gamma=args.gamma, beta=args.beta, mode=args.mode, alpha=args.alpha, nu=args.nu,)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -221,38 +197,121 @@ def main():
     total_edges = 0
     top_heap: List[float] = []
     bottom_heap: List[float] = []
+    tag_progress = tqdm(tag_index.items(), desc='遍历标签', unit='标签', ncols=80)
+    chunk_progress = tqdm(desc='已处理块', unit='块', ncols=80)
 
-    with ProcessPoolExecutor(max_workers=args.threads) as pool:
-        for edges_chunk, weights_chunk in tqdm(
-            pool.map(worker_fn, chunks),
-            total=total_chunks,
-            desc='计算边权',
-            unit='块',
-        ):
-            if not edges_chunk:
+    class DiskDeduper:
+        def __init__(self, base_dir: Path) -> None:
+            tmp = tempfile.NamedTemporaryFile(prefix='fgn_edges_', suffix='.sqlite', dir=base_dir, delete=False)
+            self.path = Path(tmp.name)
+            tmp.close()
+            self.conn = sqlite3.connect(self.path)
+            self.conn.execute('PRAGMA journal_mode = OFF')
+            self.conn.execute('PRAGMA synchronous = OFF')
+            self.conn.execute(
+                'CREATE TABLE IF NOT EXISTS pairs ('
+                'src INTEGER NOT NULL,'
+                'dst INTEGER NOT NULL,'
+                'PRIMARY KEY (src, dst)'
+                ')'
+            )
+
+        def filter_new(self, src_arr: np.ndarray, dst_arr: np.ndarray) -> np.ndarray:
+            if src_arr.size == 0:
+                return np.zeros(0, dtype=bool)
+            keep = np.zeros(src_arr.size, dtype=bool)
+            cur = self.conn.cursor()
+            cur.execute('BEGIN')
+            for idx, (s, d) in enumerate(zip(src_arr.tolist(), dst_arr.tolist())):
+                cur.execute('INSERT OR IGNORE INTO pairs (src, dst) VALUES (?, ?)', (int(s), int(d)))
+                keep[idx] = cur.rowcount == 1
+            self.conn.commit()
+            return keep
+
+        def close(self) -> None:
+            try:
+                self.conn.close()
+            finally:
+                try:
+                    self.path.unlink()
+                except OSError:
+                    pass
+
+    deduper = DiskDeduper(out.parent)
+
+    def process_result(result: Tuple[List[Tuple[int, int]], List[float]]) -> None:
+        nonlocal total_edges
+        edges_chunk, weights_chunk = result
+        if not edges_chunk:
+            return
+        src_idx = np.fromiter((i for i, _ in edges_chunk), dtype=np.int32)
+        dst_idx = np.fromiter((j for _, j in edges_chunk), dtype=np.int32)
+        weight_arr = np.asarray(weights_chunk, dtype=np.float32)
+        keep_mask = deduper.filter_new(src_idx, dst_idx)
+        if keep_mask.any():
+            src_idx = src_idx[keep_mask]
+            dst_idx = dst_idx[keep_mask]
+            weight_arr = weight_arr[keep_mask]
+        else:
+            return
+        _append(src_ds, src_idx)
+        _append(dst_ds, dst_idx)
+        _append(weight_ds, weight_arr)
+        unique_vertices.update(src_idx.tolist())
+        unique_vertices.update(dst_idx.tolist())
+        total_edges += int(len(weight_arr))
+        for w in weight_arr:
+            if w <= 0:
                 continue
-            src_idx = np.fromiter((i for i, _ in edges_chunk), dtype=np.int32)
-            dst_idx = np.fromiter((j for _, j in edges_chunk), dtype=np.int32)
-            weight_arr = np.asarray(weights_chunk, dtype=np.float32)
-            _append(src_ds, src_idx)
-            _append(dst_ds, dst_idx)
-            _append(weight_ds, weight_arr)
-            unique_vertices.update(src_idx.tolist())
-            unique_vertices.update(dst_idx.tolist())
-            total_edges += len(weights_chunk)
-            for w in weight_arr:
-                if w <= 0:
+            if len(top_heap) < 5:
+                heapq.heappush(top_heap, float(w))
+            else:
+                if w > top_heap[0]:
+                    heapq.heapreplace(top_heap, float(w))
+            if len(bottom_heap) < 5:
+                heapq.heappush(bottom_heap, -float(w))
+            else:
+                if -float(w) > bottom_heap[0]:
+                    heapq.heapreplace(bottom_heap, -float(w))
+        chunk_progress.update(1)
+
+    try:
+        with ProcessPoolExecutor(max_workers=args.threads) as pool:
+            futures = set()
+
+            def submit_chunk(chunk: List[Tuple[int, int]]) -> None:
+                future = pool.submit(worker_fn, chunk)
+                futures.add(future)
+
+            for tag, win_ids in tag_progress:
+                ids = sorted(win_ids)
+                if len(ids) < 2:
                     continue
-                if len(top_heap) < 5:
-                    heapq.heappush(top_heap, float(w))
-                else:
-                    if w > top_heap[0]:
-                        heapq.heapreplace(top_heap, float(w))
-                if len(bottom_heap) < 5:
-                    heapq.heappush(bottom_heap, -float(w))
-                else:
-                    if -float(w) > bottom_heap[0]:
-                        heapq.heapreplace(bottom_heap, -float(w))
+                chunk: List[Tuple[int, int]] = []
+                for pair in combinations(ids, 2):
+                    chunk.append(pair)
+                    if len(chunk) == args.chunksize:
+                        submit_chunk(chunk)
+                        chunk = []
+                        if len(futures) >= args.threads * 4:
+                            done, futures = wait(futures, return_when=FIRST_COMPLETED)
+                            for fut in done:
+                                process_result(fut.result())
+                if chunk:
+                    submit_chunk(chunk)
+                    if len(futures) >= args.threads * 4:
+                        done, futures = wait(futures, return_when=FIRST_COMPLETED)
+                        for fut in done:
+                            process_result(fut.result())
+
+            if futures:
+                done, _ = wait(futures)
+                for fut in done:
+                    process_result(fut.result())
+    finally:
+        deduper.close()
+        tag_progress.close()
+        chunk_progress.close()
 
     index_path = out.parent / 'window_index.tsv'
     with index_path.open('w') as idx_fh:
