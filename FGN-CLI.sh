@@ -109,8 +109,8 @@ info "FGN-CLI 版本: ${YELLOW}$VERSION${RESET}"
 info "开始 FGN 流程: mode=$MODE, threads=$THREADS"
 
 info "${GREEN}[0/5]${RESET} 检测预处理标记..."
-INPUT_BASENAME=$(basename "$INPUT_DIR")
 MARKER_FILE="$INPUT_DIR/FGN_preprocessed.json"
+RUN_PREPROCESS=true
 if [[ -f "$MARKER_FILE" ]]; then
   info "检测到标记 ${MARKER_FILE}"
   info "标记文件内容如下："
@@ -128,20 +128,21 @@ PY
     REPLY="n"
   fi
   if [[ "$REPLY" =~ ^[Yy]$ ]]; then
-    info "用户选择重新执行预处理"
-    STEP_START=$(date +%s)
-    python3 "$SCRIPT_DIR/scripts/preprocess.py" \
-      --input_dir "$INPUT_DIR" \
-      --threads "$THREADS"
-    info_timed "$STEP_START" "${GREEN}[1/5]${RESET} Step 1 完成"
-  else
     info "保留现有预处理结果"
+    RUN_PREPROCESS=false
   fi
+else
+  info "未检测到预处理标记，将执行预处理"
+fi
+
+if [[ "$RUN_PREPROCESS" == true ]]; then
   STEP_START=$(date +%s)
   python3 "$SCRIPT_DIR/scripts/preprocess.py" \
     --input_dir "$INPUT_DIR" \
     --threads "$THREADS"
   info_timed "$STEP_START" "${GREEN}[1/5]${RESET} Step 1 完成"
+else
+  info "跳过预处理步骤"
 fi
 
 info "${GREEN}[2/5]${RESET} 提取基因功能邻域，使用 ${RED}${MODE}${RESET} 模式..."
