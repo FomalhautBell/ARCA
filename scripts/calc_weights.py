@@ -6,13 +6,9 @@ import argparse
 import heapq
 import math
 import os
-import sqlite3
 import sys
-import tempfile
 from collections import defaultdict
-from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
-from functools import partial
-from itertools import combinations
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
 from typing import Dict, List, Sequence, Set, Tuple
 
@@ -20,7 +16,6 @@ import numpy as np
 import pandas as pd
 import zarr
 from numcodecs import Blosc
-import pandas as pd
 from tqdm import tqdm
 
 release_dir = Path(__file__).resolve().parent.parent / 'calc_weights_rs' / 'target' / 'release'
@@ -28,11 +23,83 @@ if release_dir.exists():
     sys.path.insert(0, str(release_dir))
 
 try:
-    from calc_weights_rs import score_pair as rust_score_pair
+    from calc_weights_rs import (
+        init_windows as rust_init_windows,
+        score_pair as rust_score_pair,
+        score_pairs_for_indices as rust_score_pairs,
+    )
 except Exception:
     rust_score_pair = None
+    rust_init_windows = None
+    rust_score_pairs = None
 
 UNM = 'UNMAPPED'
+
+GLOBAL_WINS: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]] | None = None
+USE_RUST = False
+
+
+def _worker_initializer(
+    wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]],
+    use_rust_flag: bool,
+) -> None:
+    global GLOBAL_WINS, USE_RUST
+    GLOBAL_WINS = wins
+    USE_RUST = use_rust_flag
+
+
+def _prepare_rust_payload(
+    wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]
+) -> Tuple[List[List[List[str]]], List[List[int]]]:
+    tags_payload: List[List[List[str]]] = []
+    pos_payload: List[List[int]] = []
+    for genes, tag_map, pos_map in wins:
+        tags_payload.append([list(tag_map[g]) for g in genes])
+        pos_payload.append([pos_map[g] for g in genes])
+    return tags_payload, pos_payload
+
+
+class BloomDeduper:
+    def __init__(self, expected_items: int, error_rate: float = 1e-3) -> None:
+        if expected_items <= 0:
+            expected_items = 1
+        if error_rate <= 0 or error_rate >= 1:
+            error_rate = 1e-3
+        m = int(-expected_items * math.log(error_rate) / (math.log(2) ** 2))
+        m = max(m, 8)
+        self.size = m
+        self.bits = bytearray((self.size + 7) // 8)
+        k = int(round((self.size / expected_items) * math.log(2)))
+        self.hash_count = max(k, 1)
+        # Use different odd constants as salts to decorrelate hashes
+        self._salts = [0x9E3779B97F4A7C15 * (i + 1) for i in range(self.hash_count)]
+
+    def _hashes(self, item: Tuple[int, int]) -> List[int]:
+        base = hash(item) & 0xFFFFFFFFFFFFFFFF
+        return [((base ^ salt) % self.size) for salt in self._salts]
+
+    def _add(self, item: Tuple[int, int]) -> bool:
+        seen = True
+        for h in self._hashes(item):
+            byte_idx, bit_idx = divmod(h, 8)
+            mask = 1 << bit_idx
+            if not self.bits[byte_idx] & mask:
+                seen = False
+                self.bits[byte_idx] |= mask
+            else:
+                # bit already set, still ensure mask applied
+                self.bits[byte_idx] |= mask
+        return not seen
+
+    def filter_new(self, src_arr: np.ndarray, dst_arr: np.ndarray) -> np.ndarray:
+        keep = np.zeros(src_arr.size, dtype=bool)
+        if src_arr.size == 0:
+            return keep
+        for idx, (s, d) in enumerate(zip(src_arr.tolist(), dst_arr.tolist())):
+            if self._add((int(s), int(d))):
+                keep[idx] = True
+        return keep
+
 
 def tags_overlap(tags_i: Set[str], tags_j: Set[str], alpha: float) -> float:
     common = tags_i & tags_j
@@ -102,27 +169,45 @@ def build_tag_index(wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, i
             tag_to_windows[tag].add(idx)
     return tag_to_windows
 
-def worker(chunk: List[Tuple[int,int]], wins, gamma, beta, mode, alpha, nu):
-    local_edges = []
-    local_weights = []
-    for i, j in chunk:
-        if rust_score_pair:
-            genes_i, tags_i, pos_i = wins[i]
-            genes_j, tags_j, pos_j = wins[j]
-            tags_i_list = [list(tags_i[g]) for g in genes_i]
-            pos_i_list = [pos_i[g] for g in genes_i]
-            tags_j_list = [list(tags_j[g]) for g in genes_j]
-            pos_j_list = [pos_j[g] for g in genes_j]
-            try:
-                score = rust_score_pair(tags_i_list, pos_i_list, tags_j_list, pos_j_list, gamma, beta, mode, alpha, nu,)
-            except Exception:
+def worker(indices: List[int], gamma, beta, mode, alpha, nu):
+    if USE_RUST and rust_score_pairs:
+        edges = rust_score_pairs(indices, gamma, beta, mode, alpha, nu)
+        return [(int(i), int(j), float(w)) for i, j, w in edges if w > 0]
+
+    if GLOBAL_WINS is None:
+        raise RuntimeError('全局 wins 尚未初始化')
+
+    wins = GLOBAL_WINS
+    assert wins is not None
+    local_results: List[Tuple[int, int, float]] = []
+    for idx, i in enumerate(indices):
+        for j in indices[idx + 1:]:
+            if rust_score_pair:
+                genes_i, tags_i, pos_i = wins[i]
+                genes_j, tags_j, pos_j = wins[j]
+                tags_i_list = [list(tags_i[g]) for g in genes_i]
+                pos_i_list = [pos_i[g] for g in genes_i]
+                tags_j_list = [list(tags_j[g]) for g in genes_j]
+                pos_j_list = [pos_j[g] for g in genes_j]
+                try:
+                    score = rust_score_pair(
+                        tags_i_list,
+                        pos_i_list,
+                        tags_j_list,
+                        pos_j_list,
+                        gamma,
+                        beta,
+                        mode,
+                        alpha,
+                        nu,
+                    )
+                except Exception:
+                    score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
+            else:
                 score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
-        else:
-            score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
-        if score > 0:
-            local_edges.append((i, j))
-            local_weights.append(score)
-    return local_edges, local_weights
+            if score > 0:
+                local_results.append((i, j, float(score)))
+    return local_results
 
 def _create_store(out_path: Path, chunk_size: int, window_ids: Sequence[str]) -> Tuple[zarr.Group, zarr.Array, zarr.Array, zarr.Array]:
     compressor = Blosc(cname='zstd', clevel=5, shuffle=Blosc.BITSHUFFLE)
@@ -188,7 +273,15 @@ def main():
     print(f"窗口总数: {n}")
 
     tag_index = build_tag_index(wins)
-    worker_fn = partial(worker, wins=wins, gamma=args.gamma, beta=args.beta, mode=args.mode, alpha=args.alpha, nu=args.nu,)
+    use_rust = bool(rust_score_pairs) and bool(rust_init_windows)
+    if use_rust:
+        tags_payload, pos_payload = _prepare_rust_payload(wins)
+        try:
+            rust_init_windows(tags_payload, pos_payload)
+        except Exception as exc:
+            print(f"Rust 初始化窗口失败，回退到 Python 实现: {exc}")
+            use_rust = False
+
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     store, src_ds, dst_ds, weight_ds = _create_store(out, args.chunksize, window_ids)
@@ -198,55 +291,17 @@ def main():
     top_heap: List[float] = []
     bottom_heap: List[float] = []
     tag_progress = tqdm(tag_index.items(), desc='遍历标签', unit='标签', ncols=80)
-    chunk_progress = tqdm(desc='已处理块', unit='块', ncols=80)
+    task_progress = tqdm(desc='已完成任务', unit='任务', ncols=80)
 
-    class DiskDeduper:
-        def __init__(self, base_dir: Path) -> None:
-            tmp = tempfile.NamedTemporaryFile(prefix='fgn_edges_', suffix='.sqlite', dir=base_dir, delete=False)
-            self.path = Path(tmp.name)
-            tmp.close()
-            self.conn = sqlite3.connect(self.path)
-            self.conn.execute('PRAGMA journal_mode = OFF')
-            self.conn.execute('PRAGMA synchronous = OFF')
-            self.conn.execute(
-                'CREATE TABLE IF NOT EXISTS pairs ('
-                'src INTEGER NOT NULL,'
-                'dst INTEGER NOT NULL,'
-                'PRIMARY KEY (src, dst)'
-                ')'
-            )
+    deduper = BloomDeduper(expected_items=max(n * 50, 1))
 
-        def filter_new(self, src_arr: np.ndarray, dst_arr: np.ndarray) -> np.ndarray:
-            if src_arr.size == 0:
-                return np.zeros(0, dtype=bool)
-            keep = np.zeros(src_arr.size, dtype=bool)
-            cur = self.conn.cursor()
-            cur.execute('BEGIN')
-            for idx, (s, d) in enumerate(zip(src_arr.tolist(), dst_arr.tolist())):
-                cur.execute('INSERT OR IGNORE INTO pairs (src, dst) VALUES (?, ?)', (int(s), int(d)))
-                keep[idx] = cur.rowcount == 1
-            self.conn.commit()
-            return keep
-
-        def close(self) -> None:
-            try:
-                self.conn.close()
-            finally:
-                try:
-                    self.path.unlink()
-                except OSError:
-                    pass
-
-    deduper = DiskDeduper(out.parent)
-
-    def process_result(result: Tuple[List[Tuple[int, int]], List[float]]) -> None:
+    def process_result(result: List[Tuple[int, int, float]]) -> None:
         nonlocal total_edges
-        edges_chunk, weights_chunk = result
-        if not edges_chunk:
+        if not result:
             return
-        src_idx = np.fromiter((i for i, _ in edges_chunk), dtype=np.int32)
-        dst_idx = np.fromiter((j for _, j in edges_chunk), dtype=np.int32)
-        weight_arr = np.asarray(weights_chunk, dtype=np.float32)
+        src_idx = np.fromiter((edge[0] for edge in result), dtype=np.int32)
+        dst_idx = np.fromiter((edge[1] for edge in result), dtype=np.int32)
+        weight_arr = np.fromiter((edge[2] for edge in result), dtype=np.float32)
         keep_mask = deduper.filter_new(src_idx, dst_idx)
         if keep_mask.any():
             src_idx = src_idx[keep_mask]
@@ -273,45 +328,48 @@ def main():
             else:
                 if -float(w) > bottom_heap[0]:
                     heapq.heapreplace(bottom_heap, -float(w))
-        chunk_progress.update(1)
+        task_progress.update(1)
 
     try:
-        with ProcessPoolExecutor(max_workers=args.threads) as pool:
+        global GLOBAL_WINS, USE_RUST
+        GLOBAL_WINS = wins
+        USE_RUST = use_rust
+        with ThreadPoolExecutor(
+            max_workers=args.threads,
+            initializer=_worker_initializer,
+            initargs=(wins, use_rust),
+        ) as pool:
             futures = set()
 
-            def submit_chunk(chunk: List[Tuple[int, int]]) -> None:
-                future = pool.submit(worker_fn, chunk)
+            def submit_indices(indices: List[int]) -> None:
+                future = pool.submit(
+                    worker,
+                    indices,
+                    args.gamma,
+                    args.beta,
+                    args.mode,
+                    args.alpha,
+                    args.nu,
+                )
                 futures.add(future)
 
             for tag, win_ids in tag_progress:
                 ids = sorted(win_ids)
                 if len(ids) < 2:
                     continue
-                chunk: List[Tuple[int, int]] = []
-                for pair in combinations(ids, 2):
-                    chunk.append(pair)
-                    if len(chunk) == args.chunksize:
-                        submit_chunk(chunk)
-                        chunk = []
-                        if len(futures) >= args.threads * 4:
-                            done, futures = wait(futures, return_when=FIRST_COMPLETED)
-                            for fut in done:
-                                process_result(fut.result())
-                if chunk:
-                    submit_chunk(chunk)
-                    if len(futures) >= args.threads * 4:
-                        done, futures = wait(futures, return_when=FIRST_COMPLETED)
-                        for fut in done:
-                            process_result(fut.result())
+                submit_indices(ids)
+                if len(futures) >= max(args.threads * 4, 1):
+                    done, futures = wait(futures, return_when=FIRST_COMPLETED)
+                    for fut in done:
+                        process_result(fut.result())
 
             if futures:
                 done, _ = wait(futures)
                 for fut in done:
                     process_result(fut.result())
     finally:
-        deduper.close()
         tag_progress.close()
-        chunk_progress.close()
+        task_progress.close()
 
     index_path = out.parent / 'window_index.tsv'
     with index_path.open('w') as idx_fh:

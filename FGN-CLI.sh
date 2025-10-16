@@ -124,12 +124,14 @@ except Exception as exc:  # noqa: BLE001
 else:
     print(json.dumps(data, ensure_ascii=False, indent=2))
 PY
-  if ! read -r -p "是否重新执行预处理? [y/N]: " REPLY; then
+  if ! read -r -p "是否跳过预处理? [y/N]: " REPLY; then
     REPLY="n"
   fi
   if [[ "$REPLY" =~ ^[Yy]$ ]]; then
     info "保留现有预处理结果"
     RUN_PREPROCESS=false
+  else
+    info "将重新执行预处理"
   fi
 else
   info "未检测到预处理标记，将执行预处理"
