@@ -4,6 +4,7 @@
 from __future__ import annotations
 import argparse
 import heapq
+import json
 import math
 import os
 import sys
@@ -14,8 +15,6 @@ from typing import Dict, List, Sequence, Set, Tuple
 
 import numpy as np
 import pandas as pd
-import zarr
-from numcodecs import Blosc
 from tqdm import tqdm
 
 release_dir = Path(__file__).resolve().parent.parent / 'calc_weights_rs' / 'target' / 'release'
@@ -209,51 +208,6 @@ def worker(indices: List[int], gamma, beta, mode, alpha, nu):
                 local_results.append((i, j, float(score)))
     return local_results
 
-def _create_store(out_path: Path, chunk_size: int, window_ids: Sequence[str]) -> Tuple[zarr.Group, zarr.Array, zarr.Array, zarr.Array]:
-    compressor = Blosc(cname='zstd', clevel=5, shuffle=Blosc.BITSHUFFLE)
-    group = zarr.open_group(out_path, mode='w')
-    group.attrs['format'] = 'FGN-edge-store'
-    group.attrs['directed'] = False
-    group.attrs['dtype'] = 'float32'
-    group.attrs['chunksize'] = chunk_size
-    src_ds = group.create_dataset(
-        'src',
-        shape=(0,),
-        chunks=(chunk_size,),
-        dtype='i4',
-        compressor=compressor,
-    )
-    dst_ds = group.create_dataset(
-        'dst',
-        shape=(0,),
-        chunks=(chunk_size,),
-        dtype='i4',
-        compressor=compressor,
-    )
-    weight_ds = group.create_dataset(
-        'weight',
-        shape=(0,),
-        chunks=(chunk_size,),
-        dtype='f4',
-        compressor=compressor,
-    )
-    max_len = max((len(wid) for wid in window_ids), default=1)
-    group.create_dataset(
-        'window_ids',
-        data=np.asarray(window_ids, dtype=f'U{max_len}'),
-        compressor=compressor,
-    )
-    return group, src_ds, dst_ds, weight_ds
-
-
-def _append(ds: zarr.Array, values: np.ndarray) -> None:
-    if not len(values):
-        return
-    old_size = ds.shape[0]
-    ds.resize(old_size + len(values))
-    ds[old_size:old_size + len(values)] = values
-
-
 def main():
     parser = argparse.ArgumentParser(description='FGN 边权计算')
     parser.add_argument('--input_root', required=True, help='annotate 根目录')
@@ -264,8 +218,8 @@ def main():
     parser.add_argument('--threads', type=int, default=os.cpu_count() or 4)
     parser.add_argument('--alpha', type=float, default=0.07)
     parser.add_argument('--nu', type=float, default=3)
-    parser.add_argument('--chunksize', type=int, default=15000, help='并行任务块大小')
-    parser.add_argument('--output', required=True, help='输出 edges.tsv')
+    parser.add_argument('--chunksize', type=int, default=15000, help='并行任务块大小 (保留参数，轻量版中无实际影响)')
+    parser.add_argument('--output', required=True, help='输出 edges.tsv 路径')
     args = parser.parse_args()
 
     wins, window_ids = load_all_windows(Path(args.windows_file))
@@ -284,7 +238,10 @@ def main():
 
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    store, src_ds, dst_ds, weight_ds = _create_store(out, args.chunksize, window_ids)
+
+    src_chunks: List[np.ndarray] = []
+    dst_chunks: List[np.ndarray] = []
+    weight_chunks: List[np.ndarray] = []
 
     unique_vertices: Set[int] = set()
     total_edges = 0
@@ -309,9 +266,9 @@ def main():
             weight_arr = weight_arr[keep_mask]
         else:
             return
-        _append(src_ds, src_idx)
-        _append(dst_ds, dst_idx)
-        _append(weight_ds, weight_arr)
+        src_chunks.append(src_idx.copy())
+        dst_chunks.append(dst_idx.copy())
+        weight_chunks.append(weight_arr.copy())
         unique_vertices.update(src_idx.tolist())
         unique_vertices.update(dst_idx.tolist())
         total_edges += int(len(weight_arr))
@@ -377,20 +334,40 @@ def main():
         for idx, wid in enumerate(window_ids):
             idx_fh.write(f"{idx}\t{wid}\n")
 
+    if src_chunks:
+        all_src = np.concatenate(src_chunks).astype(np.int32, copy=False)
+        all_dst = np.concatenate(dst_chunks).astype(np.int32, copy=False)
+        all_weight = np.concatenate(weight_chunks).astype(np.float32, copy=False)
+    else:
+        all_src = np.empty(0, dtype=np.int32)
+        all_dst = np.empty(0, dtype=np.int32)
+        all_weight = np.empty(0, dtype=np.float32)
+
+    edges_df = pd.DataFrame({
+        'src': all_src,
+        'dst': all_dst,
+        'weight': all_weight,
+    })
+    edges_df.to_csv(out, sep='\t', index=False)
+
+    top_vals = [round(x, 6) for x in sorted(top_heap, reverse=True)] if top_heap else []
+    bottom_vals = [round(x, 6) for x in sorted((-x for x in bottom_heap))] if bottom_heap else []
     metadata = {
         'nodes': len(window_ids),
         'edges': int(total_edges),
         'unique_vertices': len(unique_vertices),
+        'weight_top5': top_vals,
+        'weight_bottom5': bottom_vals,
     }
-    store.attrs['metadata'] = metadata
-    print(f"边权稀疏矩阵已写出: {out}")
+    metadata_path = out.with_name(f"{out.stem}_metadata.json")
+    metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding='utf-8')
+
+    print(f"边权表已写出: {out}")
     print(f"唯一节点数: {metadata['unique_vertices']}")
     print(f"总边数: {metadata['edges']}")
-    if top_heap:
-        top5 = sorted(top_heap, reverse=True)
-        bottom5 = sorted((-x for x in bottom_heap))
-        print("最大边权 Top 5:", [round(x, 6) for x in top5])
-        print("最小非零边权 Bottom 5:", [round(x, 6) for x in bottom5])
+    if top_vals:
+        print("最大边权 Top 5:", top_vals)
+        print("最小非零边权 Bottom 5:", bottom_vals)
     else:
         print("无有效边权可展示")
 

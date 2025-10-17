@@ -42,10 +42,8 @@ BETA=6
 ALPHA=0.07
 NU=3
 THRESHOLD=0.05
-CHUNKSIZE=80000
 VERSION="v0.5-beta"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KEEP_ZARR=false
 
 
 RUST_MANIFEST="$SCRIPT_DIR/calc_weights_rs/Cargo.toml"
@@ -72,8 +70,6 @@ usage() {
   echo -e "      --alpha     标签惩罚 α [默认: $ALPHA]"
   echo -e "      --nu        plus 模式 ν [默认: $NU]"
   echo -e "      --threshold 保留边权前百分位 [默认: $THRESHOLD]"
-  echo -e "      --chunksize 聚类块大小 [默认: $CHUNKSIZE]"
-  echo -e "      --keep-zarr 保留 calc_weights 生成的 edges.zarr [默认: 删除]"
   echo -e "  -h, --help      显示此帮助并退出"
   exit 0
 }
@@ -90,7 +86,6 @@ while [[ $# -gt 0 ]]; do
     --alpha)       ALPHA="$2"; shift 2;;
     --nu)          NU="$2"; shift 2;;
     --threshold)   THRESHOLD="$2"; shift 2;;
-    --chunksize)   CHUNKSIZE="$2"; shift 2;;
     -h|--help)     usage;;
     *) error "Unknown option: $1";;
   esac
@@ -102,7 +97,8 @@ fi
 
 RESULT_DIR="$OUTPUT_DIR/results"
 mkdir -p "$RESULT_DIR/logs"
-EDGE_STORE="$RESULT_DIR/edges.zarr"
+EDGE_FILE="$RESULT_DIR/edges.tsv"
+EDGE_METADATA="$RESULT_DIR/edges_metadata.json"
 
 PIPELINE_START=$(date +%s)
 info "FGN-CLI 版本: ${YELLOW}$VERSION${RESET}"
@@ -158,7 +154,7 @@ info_timed "$STEP_START" "${GREEN}[2/5]${RESET} Step 2 完成"
 info "删除原始输入目录下的中间窗口文件 *_calc_windows.tsv …"
 find "$INPUT_DIR" -maxdepth 2 -type f -name "*_calc_windows.tsv" -delete
 
-info "${GREEN}[3/5]${RESET} 计算归一化加权边权 (S_strict)，写入稀疏 Zarr 存储..."
+info "${GREEN}[3/5]${RESET} 计算归一化加权边权 (S_strict)，写入 TSV..."
 STEP_START=$(date +%s)
 python3 "$SCRIPT_DIR/scripts/calc_weights.py" \
   --windows_file "$RESULT_DIR/calc_windows.tsv" \
@@ -169,8 +165,7 @@ python3 "$SCRIPT_DIR/scripts/calc_weights.py" \
   --alpha "$ALPHA" \
   --nu "$NU" \
   --threads "$THREADS" \
-  --chunksize "$CHUNKSIZE" \
-  --output "$EDGE_STORE"
+  --output "$EDGE_FILE"
 info_timed "$STEP_START" "${GREEN}[3/5]${RESET} Step 3 完成"
 info "删除全局 calc_windows.tsv …"
 rm -f "$RESULT_DIR/calc_windows.tsv"
@@ -178,18 +173,27 @@ rm -f "$RESULT_DIR/calc_windows.tsv"
 info "${GREEN}[4/5]${RESET} 运行 Leiden-CPM 聚类..."
 STEP_START=$(date +%s)
 python3 "$SCRIPT_DIR/scripts/run_leiden.py" \
-  --edge_store "$EDGE_STORE" \
+  --edge_file "$EDGE_FILE" \
   --gamma "$GAMMA" \
   --threshold "$THRESHOLD" \
   --out_prefix "$RESULT_DIR/leiden_cpm"
 info_timed "$STEP_START" "${GREEN}[4/5]${RESET} Step 4 完成"
-EDGES_COUNT=$(EDGE_STORE_PATH="$EDGE_STORE" python3 - <<'PY'
+EDGES_COUNT=$(EDGE_FILE="$EDGE_FILE" EDGE_METADATA="$EDGE_METADATA" python3 - <<'PY'
+import json
 import os
-import zarr
 from pathlib import Path
-store = zarr.open_group(Path(os.environ['EDGE_STORE_PATH']), mode='r')
-meta = store.attrs.get('metadata', {})
-print(meta.get('edges', int(store['weight'].shape[0])))
+meta_path = Path(os.environ['EDGE_METADATA'])
+if meta_path.exists():
+    data = json.loads(meta_path.read_text(encoding='utf-8'))
+    print(data.get('edges', 0))
+else:
+    import pandas as pd
+    edge_file = Path(os.environ['EDGE_FILE'])
+    if edge_file.exists():
+        df = pd.read_csv(edge_file, sep='\t')
+        print(int(df.shape[0]))
+    else:
+        print(0)
 PY
 )
 info "合并聚类结果到 windows.tsv ..."
@@ -197,12 +201,6 @@ python3 "$SCRIPT_DIR/scripts/merge_clusters.py" \
   --windows "$RESULT_DIR/windows.tsv" \
   --clusters "$RESULT_DIR/windows_to_clusters.tsv"
 rm -f "$RESULT_DIR/windows_to_clusters.tsv" "$RESULT_DIR/leiden_cpm_clusters.tsv"
-if [[ "$KEEP_ZARR" == false ]]; then
-  info "删除中间文件 edges.zarr …"
-  rm -rf "$EDGE_STORE"
-else
-  info "保留中间文件 edges.zarr 以供后续使用"
-fi
 
 info "${GREEN}[5/5]${RESET} 汇总并输出结果..."
 WINDOWS_COUNT=$(wc -l < "$RESULT_DIR/windows.tsv")
