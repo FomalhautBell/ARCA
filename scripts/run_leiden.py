@@ -4,13 +4,14 @@
 import argparse
 import math
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import igraph as ig
 import leidenalg
 import numpy as np
 import pandas as pd
 from tqdm import tqdm
+
 
 def parse_args():
     p = argparse.ArgumentParser(description='Leiden-CPM 聚类')
@@ -24,16 +25,60 @@ def parse_args():
                    help='输出文件前缀，生成 {prefix}_clusters.tsv 和 {prefix}_stats.txt')
     return p.parse_args()
 
-def compute_threshold(weights: pd.Series, top_fraction: float) -> float:
-    total = weights.shape[0]
+
+def compute_threshold(weights: np.ndarray, top_fraction: float) -> float:
+    weights = np.asarray(weights, dtype=np.float32)
+    total = weights.size
     if top_fraction <= 0.0 or total == 0:
         return 0.0
-    keep = max(1, int(math.ceil(total * top_fraction)))
     positive = weights[weights > 0.0]
-    if positive.empty:
+    if positive.size == 0:
         return 0.0
-    top_values = positive.nlargest(keep)
-    return float(top_values.iloc[-1]) if not top_values.empty else 0.0
+    keep = max(1, int(math.ceil(total * top_fraction)))
+    keep = min(keep, positive.size)
+    idx = positive.size - keep
+    partitioned = np.partition(positive, idx)
+    return float(partitioned[idx])
+
+
+def load_edges(edge_file: Path) -> Tuple[np.ndarray, np.ndarray, np.ndarray, str]:
+    file_size = edge_file.stat().st_size
+    with edge_file.open('rb') as fh:
+        header = fh.readline()
+
+    if header.startswith(b'#binary'):
+        header_str = header.decode('utf-8').strip()
+        meta: Dict[str, str] = {}
+        for part in header_str.split('\t'):
+            if '=' in part:
+                key, value = part.split('=', 1)
+                meta[key] = value
+        count = int(meta.get('count', '-1'))
+        if count < 0:
+            payload_bytes = file_size - len(header)
+            if payload_bytes % 12 != 0:
+                raise ValueError('二进制边表尺寸与记录长度不匹配 (12 字节/边)')
+            count = payload_bytes // 12
+        dtype = np.dtype([('src', '<u4'), ('dst', '<u4'), ('weight', '<f4')])
+        data = np.memmap(edge_file, mode='r', offset=len(header), dtype=dtype, shape=(count,))
+        return (
+            np.asarray(data['src'], dtype=np.uint32),
+            np.asarray(data['dst'], dtype=np.uint32),
+            np.asarray(data['weight'], dtype=np.float32),
+            'binary',
+        )
+
+    edges_df = pd.read_csv(edge_file, sep='\t')
+    required_cols = {'src', 'dst', 'weight'}
+    if not required_cols.issubset(edges_df.columns):
+        missing = required_cols.difference(edges_df.columns)
+        raise ValueError(f"缺少边表必要列: {missing}")
+    return (
+        edges_df['src'].to_numpy(dtype=np.uint32, copy=False),
+        edges_df['dst'].to_numpy(dtype=np.uint32, copy=False),
+        edges_df['weight'].to_numpy(dtype=np.float32, copy=False),
+        'text',
+    )
 
 
 def main():
@@ -42,20 +87,19 @@ def main():
     if not edge_file.exists():
         raise FileNotFoundError(f"找不到边权 TSV: {edge_file}")
 
-    edges_df = pd.read_csv(edge_file, sep='\t')
-    required_cols = {'src', 'dst', 'weight'}
-    if not required_cols.issubset(edges_df.columns):
-        missing = required_cols.difference(edges_df.columns)
-        raise ValueError(f"缺少边表必要列: {missing}")
+    src_arr, dst_arr, weight_arr, edge_format = load_edges(edge_file)
+    print(f"边表格式: {edge_format}")
 
-    weight_threshold = compute_threshold(edges_df['weight'], args.threshold)
+    weight_threshold = compute_threshold(weight_arr, args.threshold)
     print(f"保留边权阈值: {weight_threshold:.6f}")
     if weight_threshold > 0.0:
-        filtered_df = edges_df[edges_df['weight'] >= weight_threshold]
+        mask = weight_arr >= weight_threshold
     else:
-        filtered_df = edges_df.copy()
+        mask = np.ones_like(weight_arr, dtype=bool)
 
-    filtered_df = filtered_df.astype({'src': np.int32, 'dst': np.int32, 'weight': np.float32})
+    filtered_src = np.ascontiguousarray(src_arr[mask], dtype=np.int32)
+    filtered_dst = np.ascontiguousarray(dst_arr[mask], dtype=np.int32)
+    filtered_weight = np.ascontiguousarray(weight_arr[mask], dtype=np.float32)
 
     index_path = edge_file.parent / 'window_index.tsv'
     if not index_path.exists():
@@ -67,17 +111,20 @@ def main():
     g = ig.Graph()
     g.add_vertices(len(window_ids))
     g.vs['name'] = window_ids
-    kept_edges = int(filtered_df.shape[0])
+    kept_edges = int(filtered_weight.shape[0])
 
     if kept_edges:
         with tqdm(total=kept_edges, desc='加载边表', unit='条', ncols=80) as pbar:
-            for start in range(0, kept_edges, 100000):
-                stop = min(kept_edges, start + 100000)
-                chunk = filtered_df.iloc[start:stop]
-                edge_tuples = list(zip(chunk['src'].tolist(), chunk['dst'].tolist()))
+            chunk_size = 100000
+            for start in range(0, kept_edges, chunk_size):
+                stop = min(kept_edges, start + chunk_size)
+                chunk_src = filtered_src[start:stop]
+                chunk_dst = filtered_dst[start:stop]
+                edge_tuples = list(zip(chunk_src.tolist(), chunk_dst.tolist()))
                 start_idx = g.ecount()
                 g.add_edges(edge_tuples)
-                g.es[start_idx:]['weight'] = chunk['weight'].tolist()
+                weights_chunk = filtered_weight[start:stop].astype(float).tolist()
+                g.es[start_idx:start_idx + len(edge_tuples)]['weight'] = weights_chunk
                 pbar.update(stop - start)
 
     print(f"最终用于聚类的边数: {kept_edges}")

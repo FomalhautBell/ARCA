@@ -29,6 +29,7 @@ try:
         score_pairs_batch as rust_score_pairs_batch,
         generate_candidate_upper_bounds as rust_generate_candidates,
         lazy_topk_for_node as rust_lazy_topk_for_node,
+        write_edges_binary as rust_write_edges_binary,
     )
 except Exception:
     rust_score_pair = None
@@ -36,6 +37,7 @@ except Exception:
     rust_score_pairs_batch = None
     rust_generate_candidates = None
     rust_lazy_topk_for_node = None
+    rust_write_edges_binary = None
 
 rust_module_path = getattr(sys.modules.get('calc_weights_rs'), '__file__', None)
 rust_status = {
@@ -45,6 +47,7 @@ rust_status = {
     'score_pairs_batch': bool(rust_score_pairs_batch),
     'generate_candidates': bool(rust_generate_candidates),
     'lazy_topk_for_node': bool(rust_lazy_topk_for_node),
+    'write_edges_binary': bool(rust_write_edges_binary),
 }
 print(f"[calc_weights] Rust 扩展导入结果: {json.dumps(rust_status, ensure_ascii=False)}")
 
@@ -209,6 +212,29 @@ def chunked_indices(indices: Sequence[int], size: int) -> Iterable[List[int]]:
     total = len(indices)
     for start in range(0, total, size):
         yield list(indices[start : start + size])
+
+
+def _write_edges_binary_python(
+    path: Path,
+    src: np.ndarray,
+    dst: np.ndarray,
+    weight: np.ndarray,
+    chunk_size: int = 5_000_000,
+) -> None:
+    header = (
+        f"#binary\tlittle_endian\tuint32\tuint32\tfloat32\tcount={src.shape[0]}\n"
+    ).encode('utf-8')
+    dtype = np.dtype([('src', '<u4'), ('dst', '<u4'), ('weight', '<f4')])
+    with path.open('wb') as fh:
+        fh.write(header)
+        total = src.shape[0]
+        for start in range(0, total, chunk_size):
+            stop = min(total, start + chunk_size)
+            block = np.empty(stop - start, dtype=dtype)
+            block['src'] = src[start:stop].astype('<u4', copy=False)
+            block['dst'] = dst[start:stop].astype('<u4', copy=False)
+            block['weight'] = weight[start:stop].astype('<f4', copy=False)
+            fh.write(block.tobytes())
 
 
 def compute_upper_bounds(
@@ -571,15 +597,17 @@ def main():
     total_edges = len(edge_weights)
 
     if edge_weights:
-        all_src = np.fromiter((src for src, _ in edge_weights.keys()), dtype=np.int32)
-        all_dst = np.fromiter((dst for _, dst in edge_weights.keys()), dtype=np.int32)
+        all_src = np.fromiter((src for src, _ in edge_weights.keys()), dtype=np.uint32)
+        all_dst = np.fromiter((dst for _, dst in edge_weights.keys()), dtype=np.uint32)
         all_weight = np.fromiter(edge_weights.values(), dtype=np.float32)
-        weights_list = all_weight.tolist()
     else:
-        all_src = np.empty(0, dtype=np.int32)
-        all_dst = np.empty(0, dtype=np.int32)
+        all_src = np.empty(0, dtype=np.uint32)
+        all_dst = np.empty(0, dtype=np.uint32)
         all_weight = np.empty(0, dtype=np.float32)
-        weights_list = []
+
+    all_src = np.ascontiguousarray(all_src, dtype=np.uint32)
+    all_dst = np.ascontiguousarray(all_dst, dtype=np.uint32)
+    all_weight = np.ascontiguousarray(all_weight, dtype=np.float32)
 
     index_path = out.parent / 'window_index.tsv'
     with index_path.open('w') as idx_fh:
@@ -587,16 +615,21 @@ def main():
         for idx, wid in enumerate(window_ids):
             idx_fh.write(f"{idx}\t{wid}\n")
 
-    edges_df = pd.DataFrame({
-        'src': all_src,
-        'dst': all_dst,
-        'weight': all_weight,
-    })
-    edges_df.to_csv(out, sep='\t', index=False)
+    def _write_edges(path: Path, src_arr: np.ndarray, dst_arr: np.ndarray, weight_arr: np.ndarray) -> str:
+        if rust_write_edges_binary:
+            try:
+                rust_write_edges_binary(str(path), src_arr, dst_arr, weight_arr)
+                return 'rust'
+            except Exception as exc:
+                print(f"Rust 写入边表失败，回退到 Python 实现: {exc}")
+        _write_edges_binary_python(path, src_arr, dst_arr, weight_arr)
+        return 'python'
 
-    if weights_list:
-        top_vals = [round(x, 6) for x in sorted(weights_list, reverse=True)[:5]]
-        bottom_vals = [round(x, 6) for x in sorted(weights_list)[:5]]
+    writer_backend = _write_edges(out, all_src, all_dst, all_weight)
+
+    if all_weight.size:
+        top_vals = [round(float(x), 6) for x in heapq.nlargest(5, all_weight)]
+        bottom_vals = [round(float(x), 6) for x in heapq.nsmallest(5, all_weight)]
     else:
         top_vals = []
         bottom_vals = []
@@ -604,13 +637,15 @@ def main():
         'nodes': len(window_ids),
         'edges': int(total_edges),
         'unique_vertices': len(unique_vertices),
+        'format': 'binary_le_uint32_uint32_float32',
+        'writer': writer_backend,
         'weight_top5': top_vals,
         'weight_bottom5': bottom_vals,
     }
     metadata_path = out.with_name(f"{out.stem}_metadata.json")
     metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding='utf-8')
 
-    print(f"边权表已写出: {out}")
+    print(f"边权表已写出 (binary/{writer_backend}): {out}")
     print(f"唯一节点数: {metadata['unique_vertices']}")
     print(f"总边数: {metadata['edges']}")
     if top_vals:
