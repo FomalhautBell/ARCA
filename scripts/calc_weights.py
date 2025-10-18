@@ -4,15 +4,19 @@
 from __future__ import annotations
 import argparse
 import heapq
+import importlib
+import importlib.machinery
+import importlib.util
 import json
 import math
 import os
 import sys
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from pathlib import Path
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Sequence, Set, Tuple
+from pathlib import Path
+from types import ModuleType
+from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 import pandas as pd
@@ -22,24 +26,67 @@ release_dir = Path(__file__).resolve().parent.parent / 'calc_weights_rs' / 'targ
 if release_dir.exists():
     sys.path.insert(0, str(release_dir))
 
-try:
-    from calc_weights_rs import (
-        init_windows as rust_init_windows,
-        score_pair as rust_score_pair,
-        score_pairs_batch as rust_score_pairs_batch,
-        generate_candidate_upper_bounds as rust_generate_candidates,
-        lazy_topk_for_node as rust_lazy_topk_for_node,
-        write_edges_binary as rust_write_edges_binary,
+
+def _load_rust_extension() -> Tuple[Optional[ModuleType], Dict[str, str]]:
+    load_info: Dict[str, str] = {}
+    try:
+        module = importlib.import_module('calc_weights_rs')
+        load_info['strategy'] = 'standard'
+        return module, load_info
+    except Exception as exc:
+        load_info['standard_error'] = str(exc)
+
+    if not release_dir.exists():
+        load_info['fallback'] = 'release_dir_missing'
+        return None, load_info
+
+    candidates = sorted(
+        (
+            path
+            for path in release_dir.glob('*calc_weights_rs*')
+            if path.suffix.lower() in {'.so', '.pyd', '.dll', '.dylib'}
+        ),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
     )
-except Exception:
-    rust_score_pair = None
+
+    for candidate in candidates:
+        try:
+            spec = importlib.util.spec_from_file_location(
+                'calc_weights_rs',
+                candidate,
+                loader=importlib.machinery.ExtensionFileLoader('calc_weights_rs', str(candidate)),
+            )
+            if spec and spec.loader:
+                module = importlib.util.module_from_spec(spec)
+                sys.modules['calc_weights_rs'] = module
+                spec.loader.exec_module(module)
+                load_info['strategy'] = 'fallback'
+                load_info['path'] = str(candidate)
+                return module, load_info
+        except Exception as exc:
+            load_info['fallback_error'] = str(exc)
+    return None, load_info
+
+
+rust_module, rust_load_info = _load_rust_extension()
+
+if rust_module:
+    rust_init_windows = getattr(rust_module, 'init_windows', None)
+    rust_score_pair = getattr(rust_module, 'score_pair', None)
+    rust_score_pairs_batch = getattr(rust_module, 'score_pairs_batch', None)
+    rust_generate_candidates = getattr(rust_module, 'generate_candidate_upper_bounds', None)
+    rust_lazy_topk_for_node = getattr(rust_module, 'lazy_topk_for_node', None)
+    rust_write_edges_binary = getattr(rust_module, 'write_edges_binary', None)
+else:
     rust_init_windows = None
+    rust_score_pair = None
     rust_score_pairs_batch = None
     rust_generate_candidates = None
     rust_lazy_topk_for_node = None
     rust_write_edges_binary = None
 
-rust_module_path = getattr(sys.modules.get('calc_weights_rs'), '__file__', None)
+rust_module_path = getattr(rust_module, '__file__', None) if rust_module else None
 rust_status = {
     'module': rust_module_path or '未加载',
     'score_pair': bool(rust_score_pair),
@@ -48,6 +95,7 @@ rust_status = {
     'generate_candidates': bool(rust_generate_candidates),
     'lazy_topk_for_node': bool(rust_lazy_topk_for_node),
     'write_edges_binary': bool(rust_write_edges_binary),
+    **rust_load_info,
 }
 print(f"[calc_weights] Rust 扩展导入结果: {json.dumps(rust_status, ensure_ascii=False)}")
 
