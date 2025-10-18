@@ -26,12 +26,27 @@ try:
     from calc_weights_rs import (
         init_windows as rust_init_windows,
         score_pair as rust_score_pair,
+        score_pairs_batch as rust_score_pairs_batch,
         generate_candidate_upper_bounds as rust_generate_candidates,
+        lazy_topk_for_node as rust_lazy_topk_for_node,
     )
 except Exception:
     rust_score_pair = None
     rust_init_windows = None
+    rust_score_pairs_batch = None
     rust_generate_candidates = None
+    rust_lazy_topk_for_node = None
+
+rust_module_path = getattr(sys.modules.get('calc_weights_rs'), '__file__', None)
+rust_status = {
+    'module': rust_module_path or '未加载',
+    'score_pair': bool(rust_score_pair),
+    'init_windows': bool(rust_init_windows),
+    'score_pairs_batch': bool(rust_score_pairs_batch),
+    'generate_candidates': bool(rust_generate_candidates),
+    'lazy_topk_for_node': bool(rust_lazy_topk_for_node),
+}
+print(f"[calc_weights] Rust 扩展导入结果: {json.dumps(rust_status, ensure_ascii=False)}")
 
 UNM = 'UNMAPPED'
 
@@ -249,7 +264,7 @@ def generate_candidates(i: int, params: LazyEvalParams) -> List[Tuple[int, float
     tag_flush_interval = 32
     tag_sequence = list(_candidate_tags(counts_i))
 
-    if USE_RUST and rust_generate_candidates:
+    if rust_generate_candidates:
         try:
             return rust_generate_candidates(
                 i,
@@ -320,7 +335,7 @@ def insert_topk(topk: List[Tuple[float, int]], entry: Tuple[int, float], k_max: 
 def compute_score(i: int, j: int, params: LazyEvalParams) -> float:
     if GLOBAL_WINS is None:
         raise RuntimeError('全局 wins 尚未初始化')
-    if USE_RUST and rust_score_pair and GLOBAL_TAG_LISTS and GLOBAL_POS_LISTS:
+    if rust_score_pair and GLOBAL_TAG_LISTS and GLOBAL_POS_LISTS:
         tags_i = GLOBAL_TAG_LISTS[i]
         pos_i = GLOBAL_POS_LISTS[i]
         tags_j = GLOBAL_TAG_LISTS[j]
@@ -369,7 +384,7 @@ def should_stop(
     return False
 
 
-def lazy_topk_for_node(i: int, params: LazyEvalParams) -> List[Tuple[int, float]]:
+def _lazy_topk_for_node_python(i: int, params: LazyEvalParams) -> List[Tuple[int, float]]:
     candidates = generate_candidates(i, params)
     if not candidates:
         return []
@@ -409,6 +424,30 @@ def lazy_topk_for_node(i: int, params: LazyEvalParams) -> List[Tuple[int, float]
     return [(neighbor, score) for score, neighbor in topk]
 
 
+def lazy_topk_for_node(i: int, params: LazyEvalParams) -> List[Tuple[int, float]]:
+    global USE_RUST
+    if USE_RUST and rust_lazy_topk_for_node:
+        try:
+            result = rust_lazy_topk_for_node(
+                i,
+                params.gamma,
+                params.beta,
+                params.mode,
+                params.alpha,
+                params.nu,
+                params.batch_size,
+                params.k_min,
+                params.k_max,
+                params.coverage_tau,
+                params.knee_eta,
+            )
+            return [(int(neighbor), float(score)) for neighbor, score in result]
+        except Exception as exc:
+            print(f"Rust 懒评估失败，回退到 Python 实现: {exc}")
+            USE_RUST = False
+    return _lazy_topk_for_node_python(i, params)
+
+
 def node_worker(indices: List[int], params: LazyEvalParams) -> List[Tuple[int, List[Tuple[int, float]]]]:
     results: List[Tuple[int, List[Tuple[int, float]]]] = []
     for i in indices:
@@ -443,13 +482,16 @@ def main():
     tag_index = build_tag_index(tag_counts)
     tag_idf = compute_tag_idf(tag_index)
 
-    use_rust = bool(rust_score_pair) and bool(rust_init_windows)
+    use_rust = bool(rust_lazy_topk_for_node) and bool(rust_init_windows)
+    global USE_RUST
+    USE_RUST = use_rust
     if use_rust:
         try:
             rust_init_windows(tag_lists, pos_lists)
         except Exception as exc:
             print(f"Rust 初始化窗口失败，回退到 Python 实现: {exc}")
             use_rust = False
+            USE_RUST = False
 
     params = LazyEvalParams(
         gamma=args.gamma,

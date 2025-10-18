@@ -47,13 +47,56 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 
 RUST_MANIFEST="$SCRIPT_DIR/calc_weights_rs/Cargo.toml"
-RUST_BIN="$SCRIPT_DIR/calc_weights_rs/target/release/calc_weights_rs"
-if [[ ! -x "$RUST_BIN" ]]; then
-  info "找不到 Rust 二进制文件，开始编译..."
-  cargo build --release --manifest-path "$RUST_MANIFEST" \
-    || { error " Rust 编译失败，退出，请检查编译器等相关配置。"; exit 1; }
-  info "Rust 编译成功。"
-fi
+PYTHON_BIN="${PYTHON:-python3}"
+
+check_rust_extension() {
+  "$PYTHON_BIN" - <<'PY'
+import os
+import sys
+from pathlib import Path
+
+release_dir = Path(os.environ["SCRIPT_DIR"]) / "calc_weights_rs" / "target" / "release"
+if release_dir.exists():
+    sys.path.insert(0, str(release_dir))
+
+try:
+    import calc_weights_rs as mod  # noqa: F401
+except Exception as exc:  # noqa: BLE001
+    print(f"{exc.__class__.__name__}: {exc}")
+    sys.exit(1)
+else:
+    print(getattr(mod, "__file__", ""))
+PY
+}
+
+ensure_rust_extension() {
+  local IMPORT_PATH
+  if IMPORT_PATH=$(SCRIPT_DIR="$SCRIPT_DIR" check_rust_extension 2>/dev/null); then
+    info "检测到 Rust 扩展: ${IMPORT_PATH:-已安装在 Python 环境中}"
+    return 0
+  fi
+
+  warn "Rust 扩展未正确安装，尝试使用 maturin 构建..."
+  if "$PYTHON_BIN" -m maturin --help >/dev/null 2>&1; then
+    info "执行: $PYTHON_BIN -m maturin develop --release"
+    "$PYTHON_BIN" -m maturin develop --release --manifest-path "$RUST_MANIFEST" \
+      || { error "maturin 构建失败，请确认 maturin 已安装且 Rust 工具链可用。"; }
+  elif command -v maturin >/dev/null 2>&1; then
+    info "执行: maturin develop --release"
+    maturin develop --release --manifest-path "$RUST_MANIFEST" \
+      || { error "maturin 构建失败，请确认 maturin 已安装且 Rust 工具链可用。"; }
+  else
+    error "未找到 maturin，请先运行 'pip install maturin' 或设置 PYTHON=... 来指定解释器。"
+  fi
+
+  if IMPORT_PATH=$(SCRIPT_DIR="$SCRIPT_DIR" check_rust_extension); then
+    info "Rust 扩展已就绪: ${IMPORT_PATH:-已安装在 Python 环境中}"
+  else
+    error "Rust 扩展仍无法导入: ${IMPORT_PATH}"
+  fi
+}
+
+ensure_rust_extension
 
 usage() {
   echo -e "${BOLD}Usage:${RESET} $(basename "$0") -i INPUT_DIR -o OUTPUT_DIR [options]"
