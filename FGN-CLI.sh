@@ -42,7 +42,7 @@ BETA=6
 ALPHA=0.07
 NU=3
 THRESHOLD=0.05
-VERSION="v0.5-beta"
+VERSION="0.6.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 
@@ -148,11 +148,11 @@ RUN_EXTRACT_WINDOWS=true
 REMOVE_GLOBAL_CALC=true
 
 PIPELINE_START=$(date +%s)
-info "FGN-CLI 版本: ${YELLOW}$VERSION${RESET}"
-info "开始 FGN 流程: mode=$MODE, threads=$THREADS"
+info "ARCA-CLI 版本: ${YELLOW}$VERSION${RESET}"
+info "开始 ARCA 流程: mode=$MODE, threads=$THREADS"
 
 info "${GREEN}[0/5]${RESET} 检测预处理标记..."
-MARKER_FILE="$INPUT_DIR/FGN_preprocessed.json"
+MARKER_FILE="$INPUT_DIR/ARCA_preprocessed.json"
 RUN_PREPROCESS=true
 if [[ -f "$MARKER_FILE" ]]; then
   info "检测到标记 ${MARKER_FILE}"
@@ -192,7 +192,7 @@ fi
 
 if [[ -f "$GLOBAL_CALC_WINDOWS" ]]; then
   info "检测到已有全局 calc_windows.tsv，开始验证..."
-  if CALC_PATH="$GLOBAL_CALC_WINDOWS" WINDOWS_PATH="$GLOBAL_WINDOWS" python3 - <<'PY'
+  if CALC_PATH="$GLOBAL_CALC_WINDOWS" python3 - <<'PY'
 import os
 import sys
 from pathlib import Path
@@ -200,7 +200,6 @@ from pathlib import Path
 import pandas as pd
 
 calc_path = Path(os.environ['CALC_PATH'])
-windows_path = Path(os.environ['WINDOWS_PATH'])
 
 required_cols = {
     'window_id',
@@ -239,41 +238,6 @@ if calc_rows == 0:
     print('[ERROR] calc_windows.tsv 为空')
     sys.exit(4)
 
-if windows_path.exists():
-    try:
-        windows_df = pd.read_csv(windows_path, sep='\t')
-    except Exception as exc:  # noqa: BLE001
-        print(f"[ERROR] 读取 {windows_path.name} 失败: {exc}")
-        sys.exit(5)
-
-    win_required = [
-        'window_id',
-        'contig',
-        'anchor_gene',
-        'anchor_desc',
-        'anchor_pos',
-        'orf_count',
-        'window_length',
-        'window_start',
-        'window_end',
-    ]
-    missing_win = [c for c in win_required if c not in windows_df.columns]
-    if missing_win:
-        print(f"[ERROR] windows.tsv 缺少必要列: {', '.join(missing_win)}")
-        sys.exit(6)
-
-    win_rows = windows_df.shape[0]
-    print(f"windows.tsv 行数: {win_rows}")
-
-    calc_ids = set(calc_df['window_id'].astype(str))
-    win_ids = set(windows_df['window_id'].astype(str))
-    if calc_ids != win_ids:
-        print('[ERROR] windows.tsv 与 calc_windows.tsv 的 window_id 不一致')
-        sys.exit(7)
-else:
-    print('[WARN] 未找到 windows.tsv，将无法复用现有窗口')
-    sys.exit(8)
-
 print('现有 calc_windows.tsv 完整性检查通过')
 PY
   then
@@ -284,6 +248,11 @@ PY
       info "将复用现有 calc_windows.tsv"
       RUN_EXTRACT_WINDOWS=false
       REMOVE_GLOBAL_CALC=false
+      # 复用 calc_windows 时，删除可能遗留的 windows.tsv，避免后续写入冲突
+      if [[ -f "$GLOBAL_WINDOWS" ]]; then
+        info "检测到旧 windows.tsv，因复用 calc_windows 将其删除以避免冲突..."
+        rm -f "$GLOBAL_WINDOWS"
+      fi
     else
       info "将重新生成 calc_windows.tsv"
     fi
@@ -366,7 +335,7 @@ PIPELINE_END=$(date +%s)
 TOTAL_TIME=$(( PIPELINE_END - PIPELINE_START ))
 
 cat > "$RESULT_DIR/stats.txt" <<EOF
-FGN Pipeline Stats
+ARCA Pipeline Stats
 Mode: $MODE
 Threads: $THREADS
 Gamma: $GAMMA; Beta: $BETA; Alpha: $ALPHA; Nu: $NU
@@ -376,4 +345,4 @@ Clusters: $CLUSTERS_COUNT
 Total Time: ${TOTAL_TIME} seconds
 EOF
 
-info "FGN 流程完成，总耗时 ${TOTAL_TIME} 秒。结果保存在 $OUTPUT_DIR"
+info "ARCA 流程完成，总耗时 ${TOTAL_TIME} 秒。结果保存在 $OUTPUT_DIR"

@@ -456,7 +456,7 @@ def node_worker(indices: List[int], params: LazyEvalParams) -> List[Tuple[int, L
     return results
 
 def main():
-    parser = argparse.ArgumentParser(description='FGN 边权计算')
+    parser = argparse.ArgumentParser(description='ARCA 边权计算（ARchitectural Clustering of Adjacent genes Algorithm）')
     parser.add_argument('--input_root', required=True, help='annotate 根目录')
     parser.add_argument('--mode', choices=['mini','plus'], default='mini')
     parser.add_argument('--windows_file', required=True, help='calc_windows.tsv 路径')
@@ -468,7 +468,7 @@ def main():
     parser.add_argument('--chunksize', type=int, default=200, help='懒评估任务分片大小')
     parser.add_argument('--batch_size', type=int, default=32, help='懒评估批大小 B')
     parser.add_argument('--k_min', type=int, default=5, help='TopK 最小返回数 K_min')
-    parser.add_argument('--k_max', type=int, default=25, help='TopK 最大返回数 K_max')
+    parser.add_argument('--k_max', type=int, default=8192, help='TopK 最大返回数 K_max')
     parser.add_argument('--tau', type=float, default=0.85, help='覆盖率早停阈值 τ')
     parser.add_argument('--eta', type=float, default=0.2, help='拐点阈值 η')
     parser.add_argument('--output', required=True, help='输出 edges.tsv 路径')

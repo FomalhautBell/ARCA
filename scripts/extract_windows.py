@@ -101,7 +101,7 @@ def process_accession(acc_dir: Path, mode: str) -> int:
     return []
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description='FGN 提取基因功能邻域')
+    parser = argparse.ArgumentParser(description='ARCA 提取基因功能邻域（ARchitectural Clustering of Adjacent genes Algorithm）')
     parser.add_argument('--input_root', required=True, help='annotate 根目录')
     parser.add_argument('--mode', choices=['mini', 'plus'], default='mini', help='窗口模式')
     parser.add_argument('--threads', type=int, default=os.cpu_count() or 32, help='并行线程数')

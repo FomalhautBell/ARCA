@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Dict, Any
 from tqdm import tqdm
 
-__version__ = 'v0.4.1'
+__version__ = '0.6.0'
 
 FA_PAT  = re.compile(r'^>\s*([^\s#]+)')
 TSV_ID  = re.compile(r'^(\S+)')
@@ -159,7 +159,7 @@ def collect(root: Path) -> Dict[str, Dict[str, Path]]:
     return groups
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description='FGN 预处理：并行整理目录并重写 ID')
+    parser = argparse.ArgumentParser(description='ARCA 预处理：并行整理目录并重写 ID')
     parser.add_argument('--input_dir', required=True, help='原始注释根目录')
     parser.add_argument('--threads', type=int, default=os.cpu_count() or 8, help='并行线程数')
     args = parser.parse_args()
@@ -188,9 +188,9 @@ def main() -> None:
         if entry.is_dir() and entry.name not in groups:
             shutil.rmtree(entry)
 
-    marker_fp = root / f"FGN_preprocessed.json"
+    marker_fp = root / f"ARCA_preprocessed.json"
     record = {
-        'FGN_PREPROCESS_OK': True,
+        'ARCA_PREPROCESS_OK': True,
         'accession_count': total,
         'success': f"{success}/{total}",
         'timestamp': datetime.now().isoformat(),
