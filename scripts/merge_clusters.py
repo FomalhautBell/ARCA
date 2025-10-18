@@ -17,6 +17,8 @@ def main():
     clu_df = pd.read_csv(clusters_path, sep='\t', dtype=str)
 
     merged = win_df.merge(clu_df, on='window_id', how='left')
+    if 'cluster_id' in merged.columns:
+        merged = merged[merged['cluster_id'].notna()].copy()
     merged.to_csv(windows_path, sep='\t', index=False)
 
 if __name__ == '__main__':

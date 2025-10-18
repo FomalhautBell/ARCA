@@ -9,7 +9,7 @@ ARCA 通过“锚基因”在基因组上的局部邻域（window）来刻画功
 典型输入为注释表（`*_genes.tsv`）、蛋白序列（`*_proteins.faa`）与可选的基因组序列（`*.fna|*.fasta[.gz]`）。核心产物为：
 
 - `results/windows.tsv`：每个窗口的概要信息（聚类后包含 `cluster_id`）
-- `results/edges.tsv`：窗口间加权边
+- `results/edges.tsv`：窗口间加权边（二进制：`uint32, uint32, float32`，首行含格式元数据）
 - `results/window_index.tsv`：窗口索引与 `window_id` 映射
 - `results/edges_metadata.json`：边统计信息
 - `results/stats.txt`：流水线统计
@@ -61,8 +61,9 @@ ARCA 通过正则模式识别锚基因（默认偏向噬菌体/裂解相关注�
 - 候选生成：遍历按 IDF 降序的标签序列，累积窗口间重叠计数；周期性用覆盖度上界剪枝到 `candidate_limit`，见 `scripts/calc_weights.py:253`-`scripts/calc_weights.py:311`。
 - 懒评估：按候选的上界从高到低批处理，维护 Top-K；当“已评估得分总和 + 未评估上界和”不足以改变当前 Top-K 且覆盖率达到阈值 `tau` 或出现拐点 `eta` 时提前停止；关键逻辑见 `scripts/calc_weights.py:409`-`scripts/calc_weights.py:424` 与 `lazy_topk_for_node` 相关片段。
 - 性能：若环境可用，调用 PyO3/Rust 扩展加速窗口初始化、候选与懒评估，见 `scripts/calc_weights.py:21`-`scripts/calc_weights.py:49`、`scripts/calc_weights.py:485`-`scripts/calc_weights.py:495`、`scripts/calc_weights.py:427`-`scripts/calc_weights.py:448`。
+- 边写入：Rust 扩展直接以二进制写出 `edges.tsv`，`scripts/run_leiden.py` 会自动识别 `#binary` 头并以 `numpy.memmap` 方式加载，避免亿级边表的文本解析开销。
 
-输出的边集合经去重（无向边取较大权），写成 `edges.tsv` 并伴随 `window_index.tsv` 与 `edges_metadata.json`。
+输出的边集合经去重（无向边取较大权），写成二进制 `edges.tsv`（Rust 写入，首行包含 `#binary` 头，随后为 little-endian `uint32, uint32, float32` 顺序的边记录），并伴随 `window_index.tsv` 与 `edges_metadata.json`（记录写入后端与格式信息）。
 
 ## 5. 图聚类（Leiden-CPM）
 
@@ -70,7 +71,7 @@ ARCA 将窗口与边权构成加权图，先保留权重前百分位（默认 5%
 
 - 边过滤与建图：见 `scripts/run_leiden.py:51`-`scripts/run_leiden.py:58`、`scripts/run_leiden.py:67`-`scripts/run_leiden.py:81`；
 - 聚类：`leidenalg.CPMVertexPartition`，分辨率参数 γ（默认 1.3）控制模块粒度，见 `scripts/run_leiden.py:85`-`scripts/run_leiden.py:91`；
-- 结果过滤：去除单元素模块，仅保留规模 >1 的 cluster，见 `scripts/run_leiden.py:99`-`scripts/run_leiden.py:106`；
+- 结果过滤：去除单元素模块，仅保留规模 >1 的 cluster，见 `scripts/run_leiden.py:99`-`scripts/run_leiden.py:106`；同时 `scripts/merge_clusters.py` 会直接删除这些窗口行，确保 `windows.tsv` 中仅保留参与聚类的窗口；
 - 合并输出：`windows_to_clusters.tsv` 与原 `windows.tsv` 合并，增加 `cluster_id` 列，见 `scripts/merge_clusters.py:17`-`scripts/merge_clusters.py:20`。
 
 ## 6. 典型应用场景

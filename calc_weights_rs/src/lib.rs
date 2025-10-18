@@ -1,11 +1,15 @@
 #![allow(unsafe_op_in_unsafe_fn)]
 
+use numpy::PyReadonlyArray1;
 use once_cell::sync::Lazy;
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyIOError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::Path;
 use std::sync::{Arc, RwLock};
 
 const UNM: &str = "UNMAPPED";
@@ -345,7 +349,7 @@ fn generate_candidate_upper_bounds(
     let windows_clone = Arc::clone(&windows_arc);
     let postings_clone = Arc::clone(&postings_arc);
 
-    let result: PyResult<Vec<(usize, f64)>> = py.allow_threads(move || {
+    let result: PyResult<Vec<(usize, f64)>> = py.detach(move || {
         let windows_ref: &[Window] = windows_clone.as_ref();
         let postings_ref: &HashMap<String, Vec<(usize, u32)>> = postings_clone.as_ref();
         Ok(generate_candidate_upper_bounds_core(
@@ -390,7 +394,7 @@ fn score_pair(
 
     let mode_owned = mode;
     let mode_ref = mode_owned.as_str();
-    let result = py.allow_threads(|| {
+    let result = py.detach(|| {
         s_strict(
             &tags_i, &pos_i, &tags_j, &pos_j, gamma, beta, mode_ref, alpha, nu,
         )
@@ -428,7 +432,7 @@ fn score_pairs_batch(
 
     let windows_clone = Arc::clone(&windows_arc);
     let mode_owned = mode;
-    let scores = py.allow_threads(move || {
+    let scores = py.detach(move || {
         let windows_ref: &[Window] = windows_clone.as_ref();
         let win_i = &windows_ref[index];
         let mode_ref = mode_owned.as_str();
@@ -556,7 +560,7 @@ fn lazy_topk_for_node(
     let idf_clone = Arc::clone(&tag_idf_arc);
     let mode_owned = mode;
 
-    let result = py.allow_threads(move || {
+    let result = py.detach(move || {
         let windows_ref: &[Window] = windows_clone.as_ref();
         let postings_ref: &HashMap<String, Vec<(usize, u32)>> = postings_clone.as_ref();
         let tag_idf_ref: &HashMap<String, f64> = idf_clone.as_ref();
@@ -704,7 +708,7 @@ fn score_pairs_for_indices(
     let mode_owned = mode;
     let mode_ref = mode_owned.as_str();
     let windows_clone = Arc::clone(&windows_arc);
-    let result = py.allow_threads(move || {
+    let result = py.detach(move || {
         let mut edges: Vec<(usize, usize, f64)> = Vec::new();
         for (offset, &i) in indices.iter().enumerate() {
             let win_i = &windows_clone[i];
@@ -731,6 +735,69 @@ fn score_pairs_for_indices(
     Ok(result)
 }
 
+#[pyfunction]
+fn write_edges_binary(
+    path: &str,
+    src: PyReadonlyArray1<'_, u32>,
+    dst: PyReadonlyArray1<'_, u32>,
+    weight: PyReadonlyArray1<'_, f32>,
+) -> PyResult<()> {
+    let src_slice = src
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("src 数组必须是连续的一维数组"))?;
+    let dst_slice = dst
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("dst 数组必须是连续的一维数组"))?;
+    let weight_slice = weight
+        .as_slice()
+        .map_err(|_| PyValueError::new_err("weight 数组必须是连续的一维数组"))?;
+
+    if src_slice.len() != dst_slice.len() || src_slice.len() != weight_slice.len() {
+        return Err(PyValueError::new_err("src、dst、weight 的长度必须一致"));
+    }
+
+    let path_obj = Path::new(path);
+    if let Some(parent) = path_obj.parent() {
+        if let Err(err) = std::fs::create_dir_all(parent) {
+            return Err(PyIOError::new_err(format!("创建边文件目录失败: {err}")));
+        }
+    }
+
+    let file = File::create(path_obj)
+        .map_err(|err| PyIOError::new_err(format!("创建边文件失败: {err}")))?;
+    let mut writer = BufWriter::new(file);
+
+    let header = format!(
+        "#binary\tlittle_endian\tuint32\tuint32\tfloat32\tcount={}\n",
+        src_slice.len()
+    );
+    writer
+        .write_all(header.as_bytes())
+        .map_err(|err| PyIOError::new_err(format!("写入边表头失败: {err}")))?;
+
+    for ((&src_val, &dst_val), &weight_val) in src_slice
+        .iter()
+        .zip(dst_slice.iter())
+        .zip(weight_slice.iter())
+    {
+        writer
+            .write_all(&src_val.to_le_bytes())
+            .map_err(|err| PyIOError::new_err(format!("写入 src 失败: {err}")))?;
+        writer
+            .write_all(&dst_val.to_le_bytes())
+            .map_err(|err| PyIOError::new_err(format!("写入 dst 失败: {err}")))?;
+        writer
+            .write_all(&weight_val.to_le_bytes())
+            .map_err(|err| PyIOError::new_err(format!("写入 weight 失败: {err}")))?;
+    }
+
+    writer
+        .flush()
+        .map_err(|err| PyIOError::new_err(format!("刷新边文件失败: {err}")))?;
+
+    Ok(())
+}
+
 #[pymodule]
 fn calc_weights_rs(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(init_windows, m)?)?;
@@ -739,5 +806,6 @@ fn calc_weights_rs(_py: Python, m: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(score_pairs_for_indices, m)?)?;
     m.add_function(wrap_pyfunction!(generate_candidate_upper_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(lazy_topk_for_node, m)?)?;
+    m.add_function(wrap_pyfunction!(write_edges_binary, m)?)?;
     Ok(())
 }
