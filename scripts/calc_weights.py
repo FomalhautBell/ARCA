@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 import argparse
+import heapq
 import json
 import math
 import os
@@ -162,6 +163,8 @@ def build_tag_index(tag_counts: Sequence[Dict[str, int]]) -> Dict[str, Set[int]]
     tag_to_windows: Dict[str, Set[int]] = defaultdict(set)
     for idx, counts in enumerate(tag_counts):
         for tag in counts:
+            if tag == UNM:
+                continue
             tag_to_windows[tag].add(idx)
     return tag_to_windows
 
@@ -191,42 +194,90 @@ def chunked_indices(indices: Sequence[int], size: int) -> Iterable[List[int]]:
         yield list(indices[start : start + size])
 
 
-def compute_upper_bound(i: int, j: int, params: LazyEvalParams) -> float:
-    if GLOBAL_TAG_COUNTS is None or GLOBAL_WINDOW_LENGTHS is None:
-        return 0.0
-    counts_i = GLOBAL_TAG_COUNTS[i]
-    counts_j = GLOBAL_TAG_COUNTS[j]
-    shared = set(counts_i).intersection(counts_j)
-    if not shared:
-        return 0.0
-    overlap_pairs = 0
-    for tag in shared:
-        overlap_pairs += counts_i[tag] * counts_j[tag]
-    if overlap_pairs <= 0:
-        return 0.0
+def compute_upper_bounds(
+    i: int,
+    overlap_pairs: Dict[int, int],
+    params: LazyEvalParams,
+    limit: int | None = None,
+) -> List[Tuple[int, float]]:
+    if not overlap_pairs:
+        return []
+    if GLOBAL_WINDOW_LENGTHS is None:
+        return []
     len_i = GLOBAL_WINDOW_LENGTHS[i]
-    len_j = GLOBAL_WINDOW_LENGTHS[j]
-    cov_upper = overlap_pairs / math.sqrt(len_i * len_j)
+    if len_i <= 0:
+        return []
+    sqrt_len_i = math.sqrt(len_i)
     exponent = (1.0 - params.gamma) / 2.0
-    if exponent <= 0:
-        return 1.0
-    return float(cov_upper ** exponent)
+    results: List[Tuple[int, float]] = []
+    for j, overlap in overlap_pairs.items():
+        if overlap <= 0:
+            continue
+        len_j = GLOBAL_WINDOW_LENGTHS[j]
+        if len_j <= 0:
+            continue
+        if exponent <= 0:
+            ub = 1.0
+        else:
+            cov_upper = overlap / (sqrt_len_i * math.sqrt(len_j))
+            if cov_upper <= 0:
+                continue
+            ub = float(cov_upper ** exponent)
+        if ub > 0:
+            results.append((j, ub))
+    if not results:
+        return []
+    if limit is not None and limit > 0 and len(results) > limit:
+        results = heapq.nlargest(limit, results, key=lambda item: item[1])
+    results.sort(key=lambda item: item[1], reverse=True)
+    return results
 
 
 def generate_candidates(i: int, params: LazyEvalParams) -> List[Tuple[int, float]]:
-    if GLOBAL_TAG_INDEX is None or GLOBAL_TAG_COUNTS is None:
+    if (
+        GLOBAL_TAG_INDEX is None
+        or GLOBAL_TAG_COUNTS is None
+        or GLOBAL_WINDOW_LENGTHS is None
+    ):
         return []
-    candidates: Dict[int, float] = {}
+
+    overlap_pairs: Dict[int, int] = {}
     counts_i = GLOBAL_TAG_COUNTS[i]
+    candidate_limit = max(params.k_max * 10, params.batch_size * 5, 1024)
+    tag_flush_interval = 32
+    processed_tags = 0
+
+    def prune_candidates() -> None:
+        nonlocal overlap_pairs
+        if not overlap_pairs:
+            return
+        sorted_candidates = compute_upper_bounds(i, overlap_pairs, params, candidate_limit)
+        if len(sorted_candidates) <= candidate_limit:
+            return
+        keep_indices = {idx for idx, _ in sorted_candidates[:candidate_limit]}
+        overlap_pairs = {idx: overlap_pairs[idx] for idx in keep_indices}
+
     for tag in _candidate_tags(counts_i):
-        for j in GLOBAL_TAG_INDEX.get(tag, set()):
-            if j == i or j in candidates:
+        posting = GLOBAL_TAG_INDEX.get(tag)
+        if not posting:
+            continue
+        count_i = counts_i.get(tag, 0)
+        if count_i <= 0:
+            continue
+        for j in posting:
+            if j == i:
                 continue
-            ub = compute_upper_bound(i, j, params)
-            if ub > 0:
-                candidates[j] = ub
-    sorted_candidates = sorted(candidates.items(), key=lambda item: item[1], reverse=True)
-    return sorted_candidates
+            counts_j = GLOBAL_TAG_COUNTS[j]
+            overlap_pairs[j] = overlap_pairs.get(j, 0) + count_i * counts_j.get(tag, 0)
+        processed_tags += 1
+        if (
+            processed_tags % tag_flush_interval == 0
+            or len(overlap_pairs) > candidate_limit * 2
+        ):
+            prune_candidates()
+
+    prune_candidates()
+    return compute_upper_bounds(i, overlap_pairs, params)
 
 
 def insert_topk(topk: List[Tuple[float, int]], entry: Tuple[int, float], k_max: int) -> None:
