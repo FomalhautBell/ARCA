@@ -99,6 +99,10 @@ RESULT_DIR="$OUTPUT_DIR/results"
 mkdir -p "$RESULT_DIR/logs"
 EDGE_FILE="$RESULT_DIR/edges.tsv"
 EDGE_METADATA="$RESULT_DIR/edges_metadata.json"
+GLOBAL_CALC_WINDOWS="$RESULT_DIR/calc_windows.tsv"
+GLOBAL_WINDOWS="$RESULT_DIR/windows.tsv"
+RUN_EXTRACT_WINDOWS=true
+REMOVE_GLOBAL_CALC=true
 
 PIPELINE_START=$(date +%s)
 info "FGN-CLI 版本: ${YELLOW}$VERSION${RESET}"
@@ -143,16 +147,122 @@ else
   info "跳过预处理步骤"
 fi
 
-info "${GREEN}[2/5]${RESET} 提取基因功能邻域，使用 ${RED}${MODE}${RESET} 模式..."
-STEP_START=$(date +%s)
-python3 "$SCRIPT_DIR/scripts/extract_windows.py" \
-  --input_root "$INPUT_DIR" \
-  --mode "$MODE" \
-  --threads "$THREADS" \
-  --output_dir "$RESULT_DIR"
-info_timed "$STEP_START" "${GREEN}[2/5]${RESET} Step 2 完成"
-info "删除原始输入目录下的中间窗口文件 *_calc_windows.tsv …"
-find "$INPUT_DIR" -maxdepth 2 -type f -name "*_calc_windows.tsv" -delete
+if [[ -f "$GLOBAL_CALC_WINDOWS" ]]; then
+  info "检测到已有全局 calc_windows.tsv，开始验证..."
+  if CALC_PATH="$GLOBAL_CALC_WINDOWS" WINDOWS_PATH="$GLOBAL_WINDOWS" python3 - <<'PY'
+import os
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+calc_path = Path(os.environ['CALC_PATH'])
+windows_path = Path(os.environ['WINDOWS_PATH'])
+
+required_cols = {
+    'window_id',
+    'contig',
+    'anchor_gene',
+    'anchor_desc',
+    'anchor_pos',
+    'orf_count',
+    'window_length',
+    'window_start',
+    'window_end',
+    'orf_ids',
+    'annotation_accessions',
+    'marker',
+}
+
+try:
+    calc_df = pd.read_csv(calc_path, sep='\t')
+except Exception as exc:  # noqa: BLE001
+    print(f"[ERROR] 读取 {calc_path.name} 失败: {exc}")
+    sys.exit(1)
+
+missing = sorted(required_cols.difference(calc_df.columns))
+if missing:
+    print(f"[ERROR] 缺少必要列: {', '.join(missing)}")
+    sys.exit(2)
+
+if calc_df['window_id'].isna().any():
+    print('[ERROR] calc_windows.tsv 存在缺失的 window_id')
+    sys.exit(3)
+
+calc_rows = calc_df.shape[0]
+print(f"calc_windows.tsv 行数: {calc_rows}")
+
+if calc_rows == 0:
+    print('[ERROR] calc_windows.tsv 为空')
+    sys.exit(4)
+
+if windows_path.exists():
+    try:
+        windows_df = pd.read_csv(windows_path, sep='\t')
+    except Exception as exc:  # noqa: BLE001
+        print(f"[ERROR] 读取 {windows_path.name} 失败: {exc}")
+        sys.exit(5)
+
+    win_required = [
+        'window_id',
+        'contig',
+        'anchor_gene',
+        'anchor_desc',
+        'anchor_pos',
+        'orf_count',
+        'window_length',
+        'window_start',
+        'window_end',
+    ]
+    missing_win = [c for c in win_required if c not in windows_df.columns]
+    if missing_win:
+        print(f"[ERROR] windows.tsv 缺少必要列: {', '.join(missing_win)}")
+        sys.exit(6)
+
+    win_rows = windows_df.shape[0]
+    print(f"windows.tsv 行数: {win_rows}")
+
+    calc_ids = set(calc_df['window_id'].astype(str))
+    win_ids = set(windows_df['window_id'].astype(str))
+    if calc_ids != win_ids:
+        print('[ERROR] windows.tsv 与 calc_windows.tsv 的 window_id 不一致')
+        sys.exit(7)
+else:
+    print('[WARN] 未找到 windows.tsv，将无法复用现有窗口')
+    sys.exit(8)
+
+print('现有 calc_windows.tsv 完整性检查通过')
+PY
+  then
+    if ! read -r -p "是否复用现有 calc_windows.tsv? [y/N]: " REPLY; then
+      REPLY="n"
+    fi
+    if [[ "$REPLY" =~ ^[Yy]$ ]]; then
+      info "将复用现有 calc_windows.tsv"
+      RUN_EXTRACT_WINDOWS=false
+      REMOVE_GLOBAL_CALC=false
+    else
+      info "将重新生成 calc_windows.tsv"
+    fi
+  else
+    warn "现有 calc_windows.tsv 验证失败，将重新生成"
+  fi
+fi
+
+if [[ "$RUN_EXTRACT_WINDOWS" == true ]]; then
+  info "${GREEN}[2/5]${RESET} 提取基因功能邻域，使用 ${RED}${MODE}${RESET} 模式..."
+  STEP_START=$(date +%s)
+  python3 "$SCRIPT_DIR/scripts/extract_windows.py" \
+    --input_root "$INPUT_DIR" \
+    --mode "$MODE" \
+    --threads "$THREADS" \
+    --output_dir "$RESULT_DIR"
+  info_timed "$STEP_START" "${GREEN}[2/5]${RESET} Step 2 完成"
+  info "删除原始输入目录下的中间窗口文件 *_calc_windows.tsv …"
+  find "$INPUT_DIR" -maxdepth 2 -type f -name "*_calc_windows.tsv" -delete
+else
+  info "${GREEN}[2/5]${RESET} 跳过 Step 2，复用现有 calc_windows.tsv"
+fi
 
 info "${GREEN}[3/5]${RESET} 计算归一化加权边权 (S_strict)，写入 TSV..."
 STEP_START=$(date +%s)
@@ -167,8 +277,12 @@ python3 "$SCRIPT_DIR/scripts/calc_weights.py" \
   --threads "$THREADS" \
   --output "$EDGE_FILE"
 info_timed "$STEP_START" "${GREEN}[3/5]${RESET} Step 3 完成"
-info "删除全局 calc_windows.tsv …"
-rm -f "$RESULT_DIR/calc_windows.tsv"
+if [[ "$REMOVE_GLOBAL_CALC" == true ]]; then
+  info "删除全局 calc_windows.tsv …"
+  rm -f "$RESULT_DIR/calc_windows.tsv"
+else
+  info "保留全局 calc_windows.tsv 以便后续复用"
+fi
 
 info "${GREEN}[4/5]${RESET} 运行 Leiden-CPM 聚类..."
 STEP_START=$(date +%s)
