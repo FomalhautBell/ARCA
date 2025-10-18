@@ -96,12 +96,20 @@ def main():
     win_ids = win_df['window_id'].tolist()
     membership = partition.membership
     labels: Dict[str, int] = {window_ids[idx]: membership[idx] for idx in range(len(window_ids))}
-    cluster_ids = [labels.get(wid, 'NA') for wid in win_ids]
+    cluster_sizes = pd.Series(membership).value_counts()
+    valid_clusters = set(cluster_sizes[cluster_sizes > 1].index.tolist())
+
+    filtered_rows = [
+        {'window_id': wid, 'cluster_id': labels[wid]}
+        for wid in win_ids
+        if wid in labels and labels[wid] in valid_clusters
+    ]
+
     out_clusters = out_dir / 'windows_to_clusters.tsv'
-    pd.DataFrame({
-        'window_id': win_ids,
-        'cluster_id': cluster_ids
-    }).to_csv(out_clusters, sep='\t', index=False)
+    if filtered_rows:
+        pd.DataFrame(filtered_rows).to_csv(out_clusters, sep='\t', index=False)
+    else:
+        pd.DataFrame(columns=['window_id', 'cluster_id']).to_csv(out_clusters, sep='\t', index=False)
     out_stats = Path(f"{args.out_prefix}_stats.txt")
     sizes = sorted((len(c) for c in partition), reverse=True)
     with out_stats.open('w') as fh:
