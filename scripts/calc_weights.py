@@ -26,10 +26,12 @@ try:
     from calc_weights_rs import (
         init_windows as rust_init_windows,
         score_pair as rust_score_pair,
+        generate_candidate_upper_bounds as rust_generate_candidates,
     )
 except Exception:
     rust_score_pair = None
     rust_init_windows = None
+    rust_generate_candidates = None
 
 UNM = 'UNMAPPED'
 
@@ -245,6 +247,20 @@ def generate_candidates(i: int, params: LazyEvalParams) -> List[Tuple[int, float
     counts_i = GLOBAL_TAG_COUNTS[i]
     candidate_limit = max(params.k_max * 10, params.batch_size * 5, 1024)
     tag_flush_interval = 32
+    tag_sequence = list(_candidate_tags(counts_i))
+
+    if USE_RUST and rust_generate_candidates:
+        try:
+            return rust_generate_candidates(
+                i,
+                tag_sequence,
+                params.gamma,
+                candidate_limit,
+                tag_flush_interval,
+            )
+        except Exception:
+            pass
+
     processed_tags = 0
 
     def prune_candidates() -> None:
@@ -257,7 +273,7 @@ def generate_candidates(i: int, params: LazyEvalParams) -> List[Tuple[int, float
         keep_indices = {idx for idx, _ in sorted_candidates[:candidate_limit]}
         overlap_pairs = {idx: overlap_pairs[idx] for idx in keep_indices}
 
-    for tag in _candidate_tags(counts_i):
+    for tag in tag_sequence:
         posting = GLOBAL_TAG_INDEX.get(tag)
         if not posting:
             continue
