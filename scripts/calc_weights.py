@@ -3,15 +3,15 @@
 
 from __future__ import annotations
 import argparse
-import heapq
 import json
 import math
 import os
 import sys
-from collections import defaultdict
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Dict, List, Sequence, Set, Tuple
+from dataclasses import dataclass
+from typing import Dict, Iterable, List, Sequence, Set, Tuple
 
 import numpy as np
 import pandas as pd
@@ -25,81 +25,57 @@ try:
     from calc_weights_rs import (
         init_windows as rust_init_windows,
         score_pair as rust_score_pair,
-        score_pairs_for_indices as rust_score_pairs,
     )
 except Exception:
     rust_score_pair = None
     rust_init_windows = None
-    rust_score_pairs = None
 
 UNM = 'UNMAPPED'
 
 GLOBAL_WINS: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]] | None = None
+GLOBAL_TAG_COUNTS: List[Dict[str, int]] | None = None
+GLOBAL_TAG_INDEX: Dict[str, Set[int]] | None = None
+GLOBAL_TAG_IDF: Dict[str, float] | None = None
+GLOBAL_TAG_LISTS: List[List[List[str]]] | None = None
+GLOBAL_POS_LISTS: List[List[int]] | None = None
+GLOBAL_WINDOW_LENGTHS: List[int] | None = None
 USE_RUST = False
+
+
+@dataclass(frozen=True)
+class LazyEvalParams:
+    gamma: float
+    beta: float
+    mode: str
+    alpha: float
+    nu: float
+    batch_size: int
+    k_min: int
+    k_max: int
+    coverage_tau: float
+    knee_eta: float
 
 
 def _worker_initializer(
     wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]],
+    tag_counts: List[Dict[str, int]],
+    tag_index: Dict[str, Set[int]],
+    tag_idf: Dict[str, float],
+    tag_lists: List[List[List[str]]],
+    pos_lists: List[List[int]],
+    window_lengths: List[int],
     use_rust_flag: bool,
 ) -> None:
-    global GLOBAL_WINS, USE_RUST
+    global GLOBAL_WINS, GLOBAL_TAG_COUNTS, GLOBAL_TAG_INDEX, GLOBAL_TAG_IDF
+    global GLOBAL_TAG_LISTS, GLOBAL_POS_LISTS, GLOBAL_WINDOW_LENGTHS, USE_RUST
     GLOBAL_WINS = wins
+    GLOBAL_TAG_COUNTS = tag_counts
+    GLOBAL_TAG_INDEX = tag_index
+    GLOBAL_TAG_IDF = tag_idf
+    GLOBAL_TAG_LISTS = tag_lists
+    GLOBAL_POS_LISTS = pos_lists
+    GLOBAL_WINDOW_LENGTHS = window_lengths
     USE_RUST = use_rust_flag
-
-
-def _prepare_rust_payload(
-    wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]
-) -> Tuple[List[List[List[str]]], List[List[int]]]:
-    tags_payload: List[List[List[str]]] = []
-    pos_payload: List[List[int]] = []
-    for genes, tag_map, pos_map in wins:
-        tags_payload.append([list(tag_map[g]) for g in genes])
-        pos_payload.append([pos_map[g] for g in genes])
-    return tags_payload, pos_payload
-
-
-class BloomDeduper:
-    def __init__(self, expected_items: int, error_rate: float = 1e-3) -> None:
-        if expected_items <= 0:
-            expected_items = 1
-        if error_rate <= 0 or error_rate >= 1:
-            error_rate = 1e-3
-        m = int(-expected_items * math.log(error_rate) / (math.log(2) ** 2))
-        m = max(m, 8)
-        self.size = m
-        self.bits = bytearray((self.size + 7) // 8)
-        k = int(round((self.size / expected_items) * math.log(2)))
-        self.hash_count = max(k, 1)
-        # Use different odd constants as salts to decorrelate hashes
-        self._salts = [0x9E3779B97F4A7C15 * (i + 1) for i in range(self.hash_count)]
-
-    def _hashes(self, item: Tuple[int, int]) -> List[int]:
-        base = hash(item) & 0xFFFFFFFFFFFFFFFF
-        return [((base ^ salt) % self.size) for salt in self._salts]
-
-    def _add(self, item: Tuple[int, int]) -> bool:
-        seen = True
-        for h in self._hashes(item):
-            byte_idx, bit_idx = divmod(h, 8)
-            mask = 1 << bit_idx
-            if not self.bits[byte_idx] & mask:
-                seen = False
-                self.bits[byte_idx] |= mask
-            else:
-                # bit already set, still ensure mask applied
-                self.bits[byte_idx] |= mask
-        return not seen
-
-    def filter_new(self, src_arr: np.ndarray, dst_arr: np.ndarray) -> np.ndarray:
-        keep = np.zeros(src_arr.size, dtype=bool)
-        if src_arr.size == 0:
-            return keep
-        for idx, (s, d) in enumerate(zip(src_arr.tolist(), dst_arr.tolist())):
-            if self._add((int(s), int(d))):
-                keep[idx] = True
-        return keep
-
-
 def tags_overlap(tags_i: Set[str], tags_j: Set[str], alpha: float) -> float:
     common = tags_i & tags_j
     if any(tag != UNM for tag in common):
@@ -158,55 +134,220 @@ def load_all_windows(tsv_path: Path) -> Tuple[List[Tuple[List[str], Dict[str, Se
         windows.append((genes, tag_map, pos_map))
     return windows, window_ids
 
-def build_tag_index(wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]) -> Dict[str, Set[int]]:
+def prepare_window_helpers(
+    wins: List[Tuple[List[str], Dict[str, Set[str]], Dict[str, int]]]
+) -> Tuple[List[Dict[str, int]], List[List[List[str]]], List[List[int]], List[int]]:
+    tag_counts: List[Dict[str, int]] = []
+    tag_lists: List[List[List[str]]] = []
+    pos_lists: List[List[int]] = []
+    lengths: List[int] = []
+    for genes, tag_map, pos_map in wins:
+        counter: Counter[str] = Counter()
+        tags_payload: List[List[str]] = []
+        pos_payload: List[int] = []
+        for g in genes:
+            tag_set = tag_map[g]
+            tags_payload.append(list(tag_set))
+            pos_payload.append(pos_map[g])
+            for tag in tag_set:
+                counter[tag] += 1
+        tag_counts.append(dict(counter))
+        tag_lists.append(tags_payload)
+        pos_lists.append(pos_payload)
+        lengths.append(len(genes))
+    return tag_counts, tag_lists, pos_lists, lengths
+
+
+def build_tag_index(tag_counts: Sequence[Dict[str, int]]) -> Dict[str, Set[int]]:
     tag_to_windows: Dict[str, Set[int]] = defaultdict(set)
-    for idx, (_, tag_map, _) in enumerate(wins):
-        tags = set()
-        for tag_set in tag_map.values():
-            tags.update(t for t in tag_set if t != UNM)
-        for tag in tags:
+    for idx, counts in enumerate(tag_counts):
+        for tag in counts:
             tag_to_windows[tag].add(idx)
     return tag_to_windows
 
-def worker(indices: List[int], gamma, beta, mode, alpha, nu):
-    if USE_RUST and rust_score_pairs:
-        edges = rust_score_pairs(indices, gamma, beta, mode, alpha, nu)
-        return [(int(i), int(j), float(w)) for i, j, w in edges if w > 0]
 
+def compute_tag_idf(tag_index: Dict[str, Set[int]]) -> Dict[str, float]:
+    idf: Dict[str, float] = {}
+    for tag, indices in tag_index.items():
+        freq = max(len(indices), 1)
+        idf[tag] = 1.0 / (1.0 + math.log1p(freq))
+    return idf
+
+
+def _candidate_tags(counts: Dict[str, int]) -> Iterable[str]:
+    if GLOBAL_TAG_IDF is None:
+        return counts.keys()
+    return sorted(
+        counts.keys(),
+        key=lambda tag: (-GLOBAL_TAG_IDF.get(tag, 0.0), tag),
+    )
+
+
+def chunked_indices(indices: Sequence[int], size: int) -> Iterable[List[int]]:
+    if size <= 0:
+        size = 1
+    total = len(indices)
+    for start in range(0, total, size):
+        yield list(indices[start : start + size])
+
+
+def compute_upper_bound(i: int, j: int, params: LazyEvalParams) -> float:
+    if GLOBAL_TAG_COUNTS is None or GLOBAL_WINDOW_LENGTHS is None:
+        return 0.0
+    counts_i = GLOBAL_TAG_COUNTS[i]
+    counts_j = GLOBAL_TAG_COUNTS[j]
+    shared = set(counts_i).intersection(counts_j)
+    if not shared:
+        return 0.0
+    overlap_pairs = 0
+    for tag in shared:
+        overlap_pairs += counts_i[tag] * counts_j[tag]
+    if overlap_pairs <= 0:
+        return 0.0
+    len_i = GLOBAL_WINDOW_LENGTHS[i]
+    len_j = GLOBAL_WINDOW_LENGTHS[j]
+    cov_upper = overlap_pairs / math.sqrt(len_i * len_j)
+    exponent = (1.0 - params.gamma) / 2.0
+    if exponent <= 0:
+        return 1.0
+    return float(cov_upper ** exponent)
+
+
+def generate_candidates(i: int, params: LazyEvalParams) -> List[Tuple[int, float]]:
+    if GLOBAL_TAG_INDEX is None or GLOBAL_TAG_COUNTS is None:
+        return []
+    candidates: Dict[int, float] = {}
+    counts_i = GLOBAL_TAG_COUNTS[i]
+    for tag in _candidate_tags(counts_i):
+        for j in GLOBAL_TAG_INDEX.get(tag, set()):
+            if j == i or j in candidates:
+                continue
+            ub = compute_upper_bound(i, j, params)
+            if ub > 0:
+                candidates[j] = ub
+    sorted_candidates = sorted(candidates.items(), key=lambda item: item[1], reverse=True)
+    return sorted_candidates
+
+
+def insert_topk(topk: List[Tuple[float, int]], entry: Tuple[int, float], k_max: int) -> None:
+    score = entry[1]
+    neighbor = entry[0]
+    inserted = False
+    for idx, (existing_score, existing_neighbor) in enumerate(topk):
+        if neighbor == existing_neighbor:
+            if score > existing_score:
+                topk[idx] = (score, neighbor)
+            inserted = True
+            break
+        if score > existing_score and not inserted:
+            topk.insert(idx, (score, neighbor))
+            inserted = True
+            break
+    if not inserted:
+        topk.append((score, neighbor))
+    topk.sort(key=lambda item: item[0], reverse=True)
+    if len(topk) > k_max:
+        del topk[k_max:]
+
+
+def compute_score(i: int, j: int, params: LazyEvalParams) -> float:
     if GLOBAL_WINS is None:
         raise RuntimeError('全局 wins 尚未初始化')
-
+    if USE_RUST and rust_score_pair and GLOBAL_TAG_LISTS and GLOBAL_POS_LISTS:
+        tags_i = GLOBAL_TAG_LISTS[i]
+        pos_i = GLOBAL_POS_LISTS[i]
+        tags_j = GLOBAL_TAG_LISTS[j]
+        pos_j = GLOBAL_POS_LISTS[j]
+        try:
+            return float(
+                rust_score_pair(
+                    tags_i,
+                    pos_i,
+                    tags_j,
+                    pos_j,
+                    params.gamma,
+                    params.beta,
+                    params.mode,
+                    params.alpha,
+                    params.nu,
+                )
+            )
+        except Exception:
+            pass
     wins = GLOBAL_WINS
     assert wins is not None
-    local_results: List[Tuple[int, int, float]] = []
-    for idx, i in enumerate(indices):
-        for j in indices[idx + 1:]:
-            if rust_score_pair:
-                genes_i, tags_i, pos_i = wins[i]
-                genes_j, tags_j, pos_j = wins[j]
-                tags_i_list = [list(tags_i[g]) for g in genes_i]
-                pos_i_list = [pos_i[g] for g in genes_i]
-                tags_j_list = [list(tags_j[g]) for g in genes_j]
-                pos_j_list = [pos_j[g] for g in genes_j]
-                try:
-                    score = rust_score_pair(
-                        tags_i_list,
-                        pos_i_list,
-                        tags_j_list,
-                        pos_j_list,
-                        gamma,
-                        beta,
-                        mode,
-                        alpha,
-                        nu,
-                    )
-                except Exception:
-                    score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
-            else:
-                score = s_strict(wins[i], wins[j], gamma, beta, mode, alpha, nu)
+    return float(s_strict(wins[i], wins[j], params.gamma, params.beta, params.mode, params.alpha, params.nu))
+
+
+def should_stop(
+    topk: List[Tuple[float, int]],
+    evaluated_sum: float,
+    remaining_ub_sum: float,
+    params: LazyEvalParams,
+) -> bool:
+    if not topk:
+        return False
+    scores = [score for score, _ in topk]
+    topk_sum = sum(scores)
+    if topk_sum >= params.coverage_tau * (evaluated_sum + remaining_ub_sum):
+        return True
+    if len(scores) >= 2 and params.knee_eta > 0:
+        for prev, curr in zip(scores, scores[1:]):
+            if prev <= 0:
+                continue
+            if curr / prev < 1.0 - params.knee_eta:
+                return True
+    if len(topk) >= params.k_max:
+        return True
+    return False
+
+
+def lazy_topk_for_node(i: int, params: LazyEvalParams) -> List[Tuple[int, float]]:
+    candidates = generate_candidates(i, params)
+    if not candidates:
+        return []
+
+    remaining_ub_sum = sum(ub for _, ub in candidates)
+    evaluated_sum = 0.0
+    processed = 0
+    topk: List[Tuple[float, int]] = []
+    stop_triggered = False
+
+    while processed < len(candidates):
+        batch = candidates[processed : processed + params.batch_size]
+        processed += len(batch)
+        batch_ub_sum = sum(ub for _, ub in batch)
+        for j, _ in batch:
+            score = compute_score(i, j, params)
+            evaluated_sum += score
             if score > 0:
-                local_results.append((i, j, float(score)))
-    return local_results
+                insert_topk(topk, (j, score), params.k_max)
+        remaining_ub_sum -= batch_ub_sum
+        if not stop_triggered and should_stop(topk, evaluated_sum, remaining_ub_sum, params):
+            stop_triggered = True
+        if stop_triggered and len(topk) >= params.k_min:
+            break
+
+    while len(topk) < params.k_min and processed < len(candidates):
+        batch = candidates[processed : processed + params.batch_size]
+        processed += len(batch)
+        batch_ub_sum = sum(ub for _, ub in batch)
+        for j, _ in batch:
+            score = compute_score(i, j, params)
+            evaluated_sum += score
+            if score > 0:
+                insert_topk(topk, (j, score), params.k_max)
+        remaining_ub_sum -= batch_ub_sum
+
+    return [(neighbor, score) for score, neighbor in topk]
+
+
+def node_worker(indices: List[int], params: LazyEvalParams) -> List[Tuple[int, List[Tuple[int, float]]]]:
+    results: List[Tuple[int, List[Tuple[int, float]]]] = []
+    for i in indices:
+        neighbors = lazy_topk_for_node(i, params)
+        results.append((i, neighbors))
+    return results
 
 def main():
     parser = argparse.ArgumentParser(description='FGN 边权计算')
@@ -218,7 +359,12 @@ def main():
     parser.add_argument('--threads', type=int, default=os.cpu_count() or 4)
     parser.add_argument('--alpha', type=float, default=0.07)
     parser.add_argument('--nu', type=float, default=3)
-    parser.add_argument('--chunksize', type=int, default=15000, help='并行任务块大小 (保留参数，轻量版中无实际影响)')
+    parser.add_argument('--chunksize', type=int, default=200, help='懒评估任务分片大小')
+    parser.add_argument('--batch_size', type=int, default=32, help='懒评估批大小 B')
+    parser.add_argument('--k_min', type=int, default=5, help='TopK 最小返回数 K_min')
+    parser.add_argument('--k_max', type=int, default=25, help='TopK 最大返回数 K_max')
+    parser.add_argument('--tau', type=float, default=0.85, help='覆盖率早停阈值 τ')
+    parser.add_argument('--eta', type=float, default=0.2, help='拐点阈值 η')
     parser.add_argument('--output', required=True, help='输出 edges.tsv 路径')
     args = parser.parse_args()
 
@@ -226,122 +372,111 @@ def main():
     n = len(wins)
     print(f"窗口总数: {n}")
 
-    tag_index = build_tag_index(wins)
-    use_rust = bool(rust_score_pairs) and bool(rust_init_windows)
+    tag_counts, tag_lists, pos_lists, window_lengths = prepare_window_helpers(wins)
+    tag_index = build_tag_index(tag_counts)
+    tag_idf = compute_tag_idf(tag_index)
+
+    use_rust = bool(rust_score_pair) and bool(rust_init_windows)
     if use_rust:
-        tags_payload, pos_payload = _prepare_rust_payload(wins)
         try:
-            rust_init_windows(tags_payload, pos_payload)
+            rust_init_windows(tag_lists, pos_lists)
         except Exception as exc:
             print(f"Rust 初始化窗口失败，回退到 Python 实现: {exc}")
             use_rust = False
 
+    params = LazyEvalParams(
+        gamma=args.gamma,
+        beta=args.beta,
+        mode=args.mode,
+        alpha=args.alpha,
+        nu=args.nu,
+        batch_size=max(args.batch_size, 1),
+        k_min=max(args.k_min, 0),
+        k_max=max(args.k_max, 1),
+        coverage_tau=max(args.tau, 0.0),
+        knee_eta=max(args.eta, 0.0),
+    )
+
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
 
-    src_chunks: List[np.ndarray] = []
-    dst_chunks: List[np.ndarray] = []
-    weight_chunks: List[np.ndarray] = []
+    topk_results: List[List[Tuple[int, float]]] = [[] for _ in range(n)]
+    indices = list(range(n))
 
-    unique_vertices: Set[int] = set()
-    total_edges = 0
-    top_heap: List[float] = []
-    bottom_heap: List[float] = []
-    tag_progress = tqdm(tag_index.items(), desc='遍历标签', unit='标签', ncols=80)
-    task_progress = tqdm(desc='已完成任务', unit='任务', ncols=80)
-
-    deduper = BloomDeduper(expected_items=max(n * 50, 1))
-
-    def process_result(result: List[Tuple[int, int, float]]) -> None:
-        nonlocal total_edges
-        if not result:
-            return
-        src_idx = np.fromiter((edge[0] for edge in result), dtype=np.int32)
-        dst_idx = np.fromiter((edge[1] for edge in result), dtype=np.int32)
-        weight_arr = np.fromiter((edge[2] for edge in result), dtype=np.float32)
-        keep_mask = deduper.filter_new(src_idx, dst_idx)
-        if keep_mask.any():
-            src_idx = src_idx[keep_mask]
-            dst_idx = dst_idx[keep_mask]
-            weight_arr = weight_arr[keep_mask]
+    if n > 0:
+        if args.threads <= 1:
+            _worker_initializer(
+                wins,
+                tag_counts,
+                tag_index,
+                tag_idf,
+                tag_lists,
+                pos_lists,
+                window_lengths,
+                use_rust,
+            )
+            progress = tqdm(indices, desc='窗口懒评估', unit='窗口', ncols=80)
+            for i in progress:
+                topk_results[i] = lazy_topk_for_node(i, params)
+            progress.close()
         else:
-            return
-        src_chunks.append(src_idx.copy())
-        dst_chunks.append(dst_idx.copy())
-        weight_chunks.append(weight_arr.copy())
-        unique_vertices.update(src_idx.tolist())
-        unique_vertices.update(dst_idx.tolist())
-        total_edges += int(len(weight_arr))
-        for w in weight_arr:
-            if w <= 0:
+            progress = tqdm(total=n, desc='窗口懒评估', unit='窗口', ncols=80)
+            with ThreadPoolExecutor(
+                max_workers=args.threads,
+                initializer=_worker_initializer,
+                initargs=(
+                    wins,
+                    tag_counts,
+                    tag_index,
+                    tag_idf,
+                    tag_lists,
+                    pos_lists,
+                    window_lengths,
+                    use_rust,
+                ),
+            ) as pool:
+                futures = [
+                    pool.submit(node_worker, chunk, params)
+                    for chunk in chunked_indices(indices, args.chunksize)
+                ]
+                for fut in as_completed(futures):
+                    result = fut.result()
+                    for idx, neighbors in result:
+                        topk_results[idx] = neighbors
+                    progress.update(len(result))
+            progress.close()
+
+    edge_weights: Dict[Tuple[int, int], float] = {}
+    unique_vertices: Set[int] = set()
+    for i, neighbors in enumerate(topk_results):
+        for j, score in neighbors:
+            if score <= 0:
                 continue
-            if len(top_heap) < 5:
-                heapq.heappush(top_heap, float(w))
-            else:
-                if w > top_heap[0]:
-                    heapq.heapreplace(top_heap, float(w))
-            if len(bottom_heap) < 5:
-                heapq.heappush(bottom_heap, -float(w))
-            else:
-                if -float(w) > bottom_heap[0]:
-                    heapq.heapreplace(bottom_heap, -float(w))
-        task_progress.update(1)
+            key = (i, j) if i < j else (j, i)
+            existing = edge_weights.get(key)
+            if existing is None or score > existing:
+                edge_weights[key] = score
+            unique_vertices.add(i)
+            unique_vertices.add(j)
 
-    try:
-        global GLOBAL_WINS, USE_RUST
-        GLOBAL_WINS = wins
-        USE_RUST = use_rust
-        with ThreadPoolExecutor(
-            max_workers=args.threads,
-            initializer=_worker_initializer,
-            initargs=(wins, use_rust),
-        ) as pool:
-            futures = set()
+    total_edges = len(edge_weights)
 
-            def submit_indices(indices: List[int]) -> None:
-                future = pool.submit(
-                    worker,
-                    indices,
-                    args.gamma,
-                    args.beta,
-                    args.mode,
-                    args.alpha,
-                    args.nu,
-                )
-                futures.add(future)
-
-            for tag, win_ids in tag_progress:
-                ids = sorted(win_ids)
-                if len(ids) < 2:
-                    continue
-                submit_indices(ids)
-                if len(futures) >= max(args.threads * 4, 1):
-                    done, futures = wait(futures, return_when=FIRST_COMPLETED)
-                    for fut in done:
-                        process_result(fut.result())
-
-            if futures:
-                done, _ = wait(futures)
-                for fut in done:
-                    process_result(fut.result())
-    finally:
-        tag_progress.close()
-        task_progress.close()
+    if edge_weights:
+        all_src = np.fromiter((src for src, _ in edge_weights.keys()), dtype=np.int32)
+        all_dst = np.fromiter((dst for _, dst in edge_weights.keys()), dtype=np.int32)
+        all_weight = np.fromiter(edge_weights.values(), dtype=np.float32)
+        weights_list = all_weight.tolist()
+    else:
+        all_src = np.empty(0, dtype=np.int32)
+        all_dst = np.empty(0, dtype=np.int32)
+        all_weight = np.empty(0, dtype=np.float32)
+        weights_list = []
 
     index_path = out.parent / 'window_index.tsv'
     with index_path.open('w') as idx_fh:
         idx_fh.write('index\twindow_id\n')
         for idx, wid in enumerate(window_ids):
             idx_fh.write(f"{idx}\t{wid}\n")
-
-    if src_chunks:
-        all_src = np.concatenate(src_chunks).astype(np.int32, copy=False)
-        all_dst = np.concatenate(dst_chunks).astype(np.int32, copy=False)
-        all_weight = np.concatenate(weight_chunks).astype(np.float32, copy=False)
-    else:
-        all_src = np.empty(0, dtype=np.int32)
-        all_dst = np.empty(0, dtype=np.int32)
-        all_weight = np.empty(0, dtype=np.float32)
 
     edges_df = pd.DataFrame({
         'src': all_src,
@@ -350,8 +485,12 @@ def main():
     })
     edges_df.to_csv(out, sep='\t', index=False)
 
-    top_vals = [round(x, 6) for x in sorted(top_heap, reverse=True)] if top_heap else []
-    bottom_vals = [round(x, 6) for x in sorted((-x for x in bottom_heap))] if bottom_heap else []
+    if weights_list:
+        top_vals = [round(x, 6) for x in sorted(weights_list, reverse=True)[:5]]
+        bottom_vals = [round(x, 6) for x in sorted(weights_list)[:5]]
+    else:
+        top_vals = []
+        bottom_vals = []
     metadata = {
         'nodes': len(window_ids),
         'edges': int(total_edges),
