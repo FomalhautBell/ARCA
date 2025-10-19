@@ -139,8 +139,12 @@ def main():
     print(f"聚类完成: 模块数={len(partition)}")
     out_dir = Path(args.out_prefix).parent
     windows_path = out_dir / 'windows.tsv'
-    win_df = pd.read_csv(windows_path, sep='\t', dtype=str)
-    win_ids = win_df['window_id'].tolist()
+    if windows_path.exists():
+        win_df = pd.read_csv(windows_path, sep='\t', dtype=str)
+        win_ids = win_df['window_id'].tolist()
+    else:
+        print(f"未找到 {windows_path}，改用 window_index.tsv 中的窗口顺序")
+        win_ids = window_ids
     membership = partition.membership
     labels: Dict[str, int] = {window_ids[idx]: membership[idx] for idx in range(len(window_ids))}
     cluster_sizes = pd.Series(membership).value_counts()
