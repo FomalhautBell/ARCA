@@ -114,18 +114,11 @@ def main():
     kept_edges = int(filtered_weight.shape[0])
 
     if kept_edges:
+        edge_pairs = np.column_stack((filtered_src, filtered_dst))
         with tqdm(total=kept_edges, desc='加载边表', unit='条', ncols=80) as pbar:
-            chunk_size = 100000
-            for start in range(0, kept_edges, chunk_size):
-                stop = min(kept_edges, start + chunk_size)
-                chunk_src = filtered_src[start:stop]
-                chunk_dst = filtered_dst[start:stop]
-                edge_tuples = list(zip(chunk_src.tolist(), chunk_dst.tolist()))
-                start_idx = g.ecount()
-                g.add_edges(edge_tuples)
-                weights_chunk = filtered_weight[start:stop].astype(float).tolist()
-                g.es[start_idx:start_idx + len(edge_tuples)]['weight'] = weights_chunk
-                pbar.update(stop - start)
+            g.add_edges(edge_pairs)
+            g.es['weight'] = filtered_weight
+            pbar.update(kept_edges)
 
     print(f"最终用于聚类的边数: {kept_edges}")
     print(f"开始 Leiden-CPM 聚类，γ={args.gamma} ...")
