@@ -1,0 +1,21 @@
+{
+  "checkpoint": "/data/tangchuqi/261015ORFRoPE/training/main/latest.pt",
+  "step": 200000,
+  "seed": 261018,
+  "decoys_per_module": 100,
+  "scorer": "retrieval",
+  "modules_eligible": 13,
+  "modules_skipped": 3,
+  "results": {
+    "ordered/retrieval": {
+      "modules_done": 13,
+      "macro_auc": 0.7907692307692307,
+      "macro_auc_k_ge_3": 0.8572727272727273
+    },
+    "unordered/retrieval": {
+      "modules_done": 13,
+      "macro_auc": 0.6615384615384616,
+      "macro_auc_k_ge_3": 0.6427272727272727
+    }
+  }
+}

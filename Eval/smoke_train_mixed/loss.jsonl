@@ -1,0 +1,1 @@
+{"step": 1, "train_loss": 11.670501708984375, "lr": 0.0003, "masked": 34, "family_targets": 34, "grad_norm": 13.32276725769043, "manifest": "/data/tangchuqi/261015ORFRoPE/datasets/stage0_snapshot.tsv", "elapsed_seconds": 1.8, "updated_at_utc": "2026-10-18T12:26:01Z", "val_loss": 11.467516899108887, "val_family_targets": 2}

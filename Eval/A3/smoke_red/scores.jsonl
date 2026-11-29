@@ -1,0 +1,2 @@
+{"checkpoint": "/data/tangchuqi/261015ORFRoPE/training/main/latest.pt", "step": 200000, "module": "red", "phage": "lambda", "k": 2, "strength": "strong", "mode": "ordered", "metric": "pairwise_mean", "positive": 3.4158554077148438, "decoys": [-0.025054931640625], "auc": 1.0}
+{"checkpoint": "/data/tangchuqi/261015ORFRoPE/training/main/latest.pt", "step": 200000, "module": "red", "phage": "lambda", "k": 2, "strength": "strong", "mode": "ordered", "metric": "total_correlation_per_link", "positive": 3.4158554077148438, "decoys": [-0.025054931640625], "auc": 1.0}

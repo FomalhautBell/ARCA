@@ -1,0 +1,18 @@
+# 权重（服务器上是每个约 1 GB 的滚动 checkpoint）
+training/main/*.pt
+training/main/archives/
+
+# 运行期垃圾
+*.pid
+__pycache__/
+*.pyc
+.DS_Store
+
+# 未随仓库分发的 skani 可执行文件
+bin/
+
+# macOS AppleDouble
+._*
+
+# raw loss log stays gzipped
+training/main/loss.jsonl

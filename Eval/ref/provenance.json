@@ -1,0 +1,18 @@
+{
+  "module_source": "AUROC.md",
+  "genbank_source": "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id=NC_000866.4,NC_001604.1,NC_001416.1&rettype=gb&retmode=text",
+  "training_gene_table_source": "/data/tangchuqi/All_Phages/<accession>/<accession>_genes.tsv",
+  "training_examples_source": "/data/tangchuqi/261015ORFRoPE/datasets/full/examples/<accession>/<accession>.npz",
+  "accessions": {
+    "T4": "NC_000866.4",
+    "T7": "NC_001604.1",
+    "lambda": "NC_001416.1"
+  },
+  "sha256": {
+    "AUROC.md": "edb0d3f828be40e7235d885af19ecd1ecd4430155f8efa2239c843a392eba0f5",
+    "reference.gb": "facacb12b0540f492c7ad6364ca862572061ec90dd2677c16b398723dedd1536",
+    "NC_000866.4_genes.tsv": "40de70ba1036df156a34234596bfd9d6b0a9128a872d0c25e833dc4ee1433831",
+    "NC_001604.1_genes.tsv": "5ae36a48ae622f861ad284d663057acec43c11e244538d6e65e2569edb9c2784",
+    "NC_001416.1_genes.tsv": "0ef6d2b715bb0db34aacad1cfd58cdd5df5986a28e1e2b9327de2bbf54ff1fcd"
+  }
+}

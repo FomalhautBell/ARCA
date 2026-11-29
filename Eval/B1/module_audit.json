@@ -1,0 +1,862 @@
+[
+  {
+    "phage": "lambda",
+    "name": "head_assembly",
+    "members": [
+      "nu3",
+      "B",
+      "C",
+      "E"
+    ],
+    "strength": "strong",
+    "accession": "NC_001416.1",
+    "resolved": [
+      {
+        "symbol": "B",
+        "gene": "NC_001416.1_4",
+        "start": 2836,
+        "end": 4437,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_21",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "C",
+        "gene": "NC_001416.1_5",
+        "start": 4418,
+        "end": 5737,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_4759",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "E",
+        "gene": "NC_001416.1_7",
+        "start": 6135,
+        "end": 7160,
+        "strand": 1,
+        "description": "Phage major capsid protein E",
+        "family_label": "phrog_6281",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [
+      "nu3 (5132..5737 lies within the C ORF)"
+    ],
+    "status": "skip"
+  },
+  {
+    "phage": "lambda",
+    "name": "dna_packaging",
+    "members": [
+      "nu1",
+      "A",
+      "B"
+    ],
+    "strength": "medium",
+    "accession": "NC_001416.1",
+    "resolved": [
+      {
+        "symbol": "nu1",
+        "gene": "NC_001416.1_1",
+        "start": 191,
+        "end": 736,
+        "strand": 1,
+        "description": "Phage DNA packaging protein, Nu1 subunit of terminase",
+        "family_label": "phrog_1790",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "A",
+        "gene": "NC_001416.1_2",
+        "start": 711,
+        "end": 2636,
+        "strand": 1,
+        "description": "Terminase large subunit gpA, endonuclease domain",
+        "family_label": "phrog_15",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "B",
+        "gene": "NC_001416.1_4",
+        "start": 2836,
+        "end": 4437,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_21",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "lambda",
+    "name": "lysis",
+    "members": [
+      "S",
+      "R",
+      "Rz",
+      "Rz1"
+    ],
+    "strength": "mixed",
+    "accession": "NC_001416.1",
+    "resolved": [
+      {
+        "symbol": "S",
+        "gene": "NC_001416.1_57",
+        "start": 45186,
+        "end": 45509,
+        "strand": 1,
+        "description": "phage holin, lambda family",
+        "family_label": "phrog_126",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "R",
+        "gene": "NC_001416.1_58",
+        "start": 45493,
+        "end": 45969,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_90",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "Rz",
+        "gene": "NC_001416.1_59",
+        "start": 45966,
+        "end": 46427,
+        "strand": 1,
+        "description": "Bacteriophage Rz lysis protein",
+        "family_label": "phrog_13",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [
+      "Rz1 (46186..46368 lies within the Rz ORF)"
+    ],
+    "status": "skip"
+  },
+  {
+    "phage": "lambda",
+    "name": "red",
+    "members": [
+      "exo",
+      "bet"
+    ],
+    "strength": "strong",
+    "accession": "NC_001416.1",
+    "resolved": [
+      {
+        "symbol": "exo",
+        "gene": "NC_001416.1_34",
+        "start": 31348,
+        "end": 32028,
+        "strand": -1,
+        "description": "Phage-related protein, predicted endonuclease",
+        "family_label": "phrog_149",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "bet",
+        "gene": "NC_001416.1_35",
+        "start": 32025,
+        "end": 32810,
+        "strand": -1,
+        "description": "NA",
+        "family_label": "phrog_10056",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "lambda",
+    "name": "red_gam",
+    "members": [
+      "exo",
+      "bet",
+      "gam"
+    ],
+    "strength": "weak",
+    "accession": "NC_001416.1",
+    "resolved": [
+      {
+        "symbol": "exo",
+        "gene": "NC_001416.1_34",
+        "start": 31348,
+        "end": 32028,
+        "strand": -1,
+        "description": "Phage-related protein, predicted endonuclease",
+        "family_label": "phrog_149",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "bet",
+        "gene": "NC_001416.1_35",
+        "start": 32025,
+        "end": 32810,
+        "strand": -1,
+        "description": "NA",
+        "family_label": "phrog_10056",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gam",
+        "gene": "NC_001416.1_36",
+        "start": 32816,
+        "end": 33112,
+        "strand": -1,
+        "description": "Host-nuclease inhibitor protein Gam",
+        "family_label": "phrog_259",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "lambda",
+    "name": "tail_length",
+    "members": [
+      "V",
+      "H",
+      "G"
+    ],
+    "strength": "strong",
+    "accession": "NC_001416.1",
+    "resolved": [
+      {
+        "symbol": "V",
+        "gene": "NC_001416.1_12",
+        "start": 8955,
+        "end": 9695,
+        "strand": 1,
+        "description": "Lambda phage tail tube protein, TTP",
+        "family_label": "phrog_19113",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "H",
+        "gene": "NC_001416.1_15",
+        "start": 10542,
+        "end": 13103,
+        "strand": 1,
+        "description": "lambda-like phage minor tail protein L",
+        "family_label": "phrog_4498",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "G",
+        "gene": "NC_001416.1_13",
+        "start": 9711,
+        "end": 10133,
+        "strand": 1,
+        "description": "phage minor tail protein G",
+        "family_label": "phrog_11732",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [
+      "G/GT frameshift product is not an independently verified training ORF"
+    ],
+    "status": "skip"
+  },
+  {
+    "phage": "lambda",
+    "name": "replication_initiation",
+    "members": [
+      "O",
+      "P"
+    ],
+    "strength": "strong",
+    "accession": "NC_001416.1",
+    "resolved": [
+      {
+        "symbol": "O",
+        "gene": "NC_001416.1_48",
+        "start": 38686,
+        "end": 39585,
+        "strand": 1,
+        "description": "phage replication protein O, N-terminal domain",
+        "family_label": "phrog_277",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "P",
+        "gene": "NC_001416.1_49",
+        "start": 39582,
+        "end": 40283,
+        "strand": 1,
+        "description": "Replication protein P",
+        "family_label": "phrog_9111",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T7",
+    "name": "replisome",
+    "members": [
+      "gp5",
+      "gp4",
+      "gp2.5"
+    ],
+    "strength": "strong",
+    "accession": "NC_001604.1",
+    "resolved": [
+      {
+        "symbol": "gp5",
+        "gene": "NC_001604.1_24",
+        "start": 14353,
+        "end": 16467,
+        "strand": 1,
+        "description": "DNA polymerase I - 3'-5' exonuclease and polymerase domains",
+        "family_label": "phrog_15971",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      },
+      {
+        "symbol": "gp4",
+        "gene": "NC_001604.1_20",
+        "start": 11565,
+        "end": 13265,
+        "strand": 1,
+        "description": "Divergent DnaB-like ATPase",
+        "family_label": "phrog_239",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      },
+      {
+        "symbol": "gp2.5",
+        "gene": "NC_001604.1_15",
+        "start": 9158,
+        "end": 9856,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_112",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T7",
+    "name": "head_packaging",
+    "members": [
+      "gp8",
+      "gp9",
+      "gp10",
+      "gp18",
+      "gp19"
+    ],
+    "strength": "strong",
+    "accession": "NC_001604.1",
+    "resolved": [
+      {
+        "symbol": "gp8",
+        "gene": "NC_001604.1_35",
+        "start": 20240,
+        "end": 21850,
+        "strand": 1,
+        "description": "Bacteriophage head to tail connecting protein",
+        "family_label": "phrog_449",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      },
+      {
+        "symbol": "gp9",
+        "gene": "NC_001604.1_36",
+        "start": 21950,
+        "end": 22873,
+        "strand": 1,
+        "description": "Phage T7 capsid assembly protein",
+        "family_label": "phrog_1052",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      },
+      {
+        "symbol": "gp10",
+        "gene": "NC_001604.1_37",
+        "start": 22967,
+        "end": 24004,
+        "strand": 1,
+        "description": "Phage capsid protein",
+        "family_label": "phrog_267",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      },
+      {
+        "symbol": "gp18",
+        "gene": "NC_001604.1_47",
+        "start": 36553,
+        "end": 36822,
+        "strand": 1,
+        "description": "DNA packaging protein",
+        "family_label": "phrog_1351",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      },
+      {
+        "symbol": "gp19",
+        "gene": "NC_001604.1_49",
+        "start": 37370,
+        "end": 39130,
+        "strand": 1,
+        "description": "Large terminase phage packaging protein",
+        "family_label": "phrog_17672",
+        "evidence": "NCBI CDS coordinate + _genes.tsv coordinate"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T4",
+    "name": "polymerase_holoenzyme",
+    "members": [
+      "gp43",
+      "gp45",
+      "gp44",
+      "gp62"
+    ],
+    "strength": "strong",
+    "accession": "NC_000866.4",
+    "resolved": [
+      {
+        "symbol": "gp43",
+        "gene": "NC_000866.4_49",
+        "start": 27197,
+        "end": 29893,
+        "strand": -1,
+        "description": "DNA polymerase elongation subunit (family B)",
+        "family_label": "phrog_262",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp45",
+        "gene": "NC_000866.4_53",
+        "start": 31917,
+        "end": 32603,
+        "strand": -1,
+        "description": "gp45 sliding clamp, C terminal",
+        "family_label": "phrog_223",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp44",
+        "gene": "NC_000866.4_52",
+        "start": 30907,
+        "end": 31866,
+        "strand": -1,
+        "description": "Sliding-clamp-loader large subunit, AAA+ ATPase lid domain",
+        "family_label": "phrog_168",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp62",
+        "gene": "NC_000866.4_51",
+        "start": 30342,
+        "end": 30905,
+        "strand": -1,
+        "description": "Bacteriophage clamp loader A subunit",
+        "family_label": "phrog_225",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T4",
+    "name": "primosome",
+    "members": [
+      "gp41",
+      "gp61",
+      "gp59"
+    ],
+    "strength": "mixed",
+    "accession": "NC_000866.4",
+    "resolved": [
+      {
+        "symbol": "gp41",
+        "gene": "NC_000866.4_40",
+        "start": 20612,
+        "end": 22039,
+        "strand": -1,
+        "description": "DNA polymerase elongation subunit (family B)",
+        "family_label": "phrog_19",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp61",
+        "gene": "NC_000866.4_34",
+        "start": 17935,
+        "end": 18963,
+        "strand": -1,
+        "description": "DNA primase, catalytic core",
+        "family_label": "phrog_47",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp59",
+        "gene": "NC_000866.4_238",
+        "start": 148543,
+        "end": 149196,
+        "strand": -1,
+        "description": "T4 gene Gp59 loader of gp41 DNA helicase; T4 gene Gp59 loader of gp41 DNA helicase C-term",
+        "family_label": "phrog_269",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T4",
+    "name": "full_replisome",
+    "members": [
+      "gp43",
+      "gp45",
+      "gp44",
+      "gp62",
+      "gp41",
+      "gp61",
+      "gp59",
+      "gp32"
+    ],
+    "strength": "strong",
+    "accession": "NC_000866.4",
+    "resolved": [
+      {
+        "symbol": "gp43",
+        "gene": "NC_000866.4_49",
+        "start": 27197,
+        "end": 29893,
+        "strand": -1,
+        "description": "DNA polymerase elongation subunit (family B)",
+        "family_label": "phrog_262",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp45",
+        "gene": "NC_000866.4_53",
+        "start": 31917,
+        "end": 32603,
+        "strand": -1,
+        "description": "gp45 sliding clamp, C terminal",
+        "family_label": "phrog_223",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp44",
+        "gene": "NC_000866.4_52",
+        "start": 30907,
+        "end": 31866,
+        "strand": -1,
+        "description": "Sliding-clamp-loader large subunit, AAA+ ATPase lid domain",
+        "family_label": "phrog_168",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp62",
+        "gene": "NC_000866.4_51",
+        "start": 30342,
+        "end": 30905,
+        "strand": -1,
+        "description": "Bacteriophage clamp loader A subunit",
+        "family_label": "phrog_225",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp41",
+        "gene": "NC_000866.4_40",
+        "start": 20612,
+        "end": 22039,
+        "strand": -1,
+        "description": "DNA polymerase elongation subunit (family B)",
+        "family_label": "phrog_19",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp61",
+        "gene": "NC_000866.4_34",
+        "start": 17935,
+        "end": 18963,
+        "strand": -1,
+        "description": "DNA primase, catalytic core",
+        "family_label": "phrog_47",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp59",
+        "gene": "NC_000866.4_238",
+        "start": 148543,
+        "end": 149196,
+        "strand": -1,
+        "description": "T4 gene Gp59 loader of gp41 DNA helicase; T4 gene Gp59 loader of gp41 DNA helicase C-term",
+        "family_label": "phrog_269",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp32",
+        "gene": "NC_000866.4_236",
+        "start": 146948,
+        "end": 147853,
+        "strand": -1,
+        "description": "Bacteriophage FRD3 protein; gp32 DNA binding protein like",
+        "family_label": "phrog_224",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T4",
+    "name": "packaging_motor",
+    "members": [
+      "gp16",
+      "gp17",
+      "gp20"
+    ],
+    "strength": "strong",
+    "accession": "NC_000866.4",
+    "resolved": [
+      {
+        "symbol": "gp16",
+        "gene": "NC_000866.4_159",
+        "start": 96194,
+        "end": 96688,
+        "strand": 1,
+        "description": "Terminase DNA packaging enzyme",
+        "family_label": "phrog_735",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp17",
+        "gene": "NC_000866.4_160",
+        "start": 96672,
+        "end": 98504,
+        "strand": 1,
+        "description": "Mu-like prophage FluMu protein gp28",
+        "family_label": "phrog_5989",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp20",
+        "gene": "NC_000866.4_163",
+        "start": 101207,
+        "end": 102781,
+        "strand": 1,
+        "description": "Bacteriophage T4-like portal protein (Gp20)",
+        "family_label": "phrog_213",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T4",
+    "name": "baseplate_wedge",
+    "members": [
+      "gp6",
+      "gp7",
+      "gp8",
+      "gp10",
+      "gp53"
+    ],
+    "strength": "strong",
+    "accession": "NC_000866.4",
+    "resolved": [
+      {
+        "symbol": "gp6",
+        "gene": "NC_000866.4_148",
+        "start": 81081,
+        "end": 83063,
+        "strand": 1,
+        "description": "Baseplate structural protein gp6, C-terminal domain II",
+        "family_label": "phrog_219",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp7",
+        "gene": "NC_000866.4_149",
+        "start": 83060,
+        "end": 86158,
+        "strand": 1,
+        "description": "Baseplate wedge protein gp7, domain V",
+        "family_label": "phrog_964",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp8",
+        "gene": "NC_000866.4_150",
+        "start": 86151,
+        "end": 87155,
+        "strand": 1,
+        "description": "Bacteriophage T4, Gp8",
+        "family_label": "phrog_977",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp10",
+        "gene": "NC_000866.4_152",
+        "start": 88085,
+        "end": 89893,
+        "strand": 1,
+        "description": "Bacteriophage T4 gp9/10-like protein",
+        "family_label": "phrog_958",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp53",
+        "gene": "NC_000866.4_143",
+        "start": 77385,
+        "end": 77975,
+        "strand": 1,
+        "description": "Base plate wedge protein 53",
+        "family_label": "phrog_232",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T4",
+    "name": "long_tail_fiber",
+    "members": [
+      "gp34",
+      "gp35",
+      "gp36",
+      "gp37"
+    ],
+    "strength": "strong",
+    "accession": "NC_000866.4",
+    "resolved": [
+      {
+        "symbol": "gp34",
+        "gene": "NC_000866.4_242",
+        "start": 150809,
+        "end": 154678,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_972",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp35",
+        "gene": "NC_000866.4_243",
+        "start": 154687,
+        "end": 155805,
+        "strand": 1,
+        "description": "Interleukin-like EMT inducer",
+        "family_label": "phrog_1154",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp36",
+        "gene": "NC_000866.4_244",
+        "start": 155868,
+        "end": 156533,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_1425",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp37",
+        "gene": "NC_000866.4_245",
+        "start": 156542,
+        "end": 159622,
+        "strand": 1,
+        "description": "Phage-related tail fibre protein",
+        "family_label": "phrog_1699",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  },
+  {
+    "phage": "T4",
+    "name": "long_tail_fiber_chaperones",
+    "members": [
+      "gp34",
+      "gp35",
+      "gp36",
+      "gp37",
+      "gp57A",
+      "gp38"
+    ],
+    "strength": "medium",
+    "accession": "NC_000866.4",
+    "resolved": [
+      {
+        "symbol": "gp34",
+        "gene": "NC_000866.4_242",
+        "start": 150809,
+        "end": 154678,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_972",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp35",
+        "gene": "NC_000866.4_243",
+        "start": 154687,
+        "end": 155805,
+        "strand": 1,
+        "description": "Interleukin-like EMT inducer",
+        "family_label": "phrog_1154",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp36",
+        "gene": "NC_000866.4_244",
+        "start": 155868,
+        "end": 156533,
+        "strand": 1,
+        "description": "NA",
+        "family_label": "phrog_1425",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp37",
+        "gene": "NC_000866.4_245",
+        "start": 156542,
+        "end": 159622,
+        "strand": 1,
+        "description": "Phage-related tail fibre protein",
+        "family_label": "phrog_1699",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp57A",
+        "gene": "NC_000866.4_138",
+        "start": 74407,
+        "end": 74649,
+        "strand": -1,
+        "description": "Phage Tail fiber assembly helper gene product 57",
+        "family_label": "ephrog_14288",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      },
+      {
+        "symbol": "gp38",
+        "gene": "NC_000866.4_246",
+        "start": 159649,
+        "end": 160200,
+        "strand": 1,
+        "description": "Caudovirales tail fibre assembly protein, lambda gpK",
+        "family_label": "phrog_105",
+        "evidence": "NCBI CDS symbol/coordinate + _genes.tsv overlap"
+      }
+    ],
+    "missing": [],
+    "status": "eligible"
+  }
+]

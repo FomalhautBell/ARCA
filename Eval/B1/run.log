@@ -1,0 +1,14 @@
+{"event": "result", "module": "dna_packaging", "mode": "ordered", "metric": "retrieval", "auc": 0.99}
+{"event": "result", "module": "red", "mode": "ordered", "metric": "retrieval", "auc": 0.32}
+{"event": "result", "module": "red_gam", "mode": "ordered", "metric": "retrieval", "auc": 0.37}
+{"event": "result", "module": "replication_initiation", "mode": "ordered", "metric": "retrieval", "auc": 0.53}
+{"event": "result", "module": "replisome", "mode": "ordered", "metric": "retrieval", "auc": 0.47}
+{"event": "result", "module": "head_packaging", "mode": "ordered", "metric": "retrieval", "auc": 0.97}
+{"event": "result", "module": "polymerase_holoenzyme", "mode": "ordered", "metric": "retrieval", "auc": 1.0}
+{"event": "result", "module": "primosome", "mode": "ordered", "metric": "retrieval", "auc": 0.99}
+{"event": "result", "module": "full_replisome", "mode": "ordered", "metric": "retrieval", "auc": 0.99}
+{"event": "result", "module": "packaging_motor", "mode": "ordered", "metric": "retrieval", "auc": 1.0}
+{"event": "result", "module": "baseplate_wedge", "mode": "ordered", "metric": "retrieval", "auc": 1.0}
+{"event": "result", "module": "long_tail_fiber", "mode": "ordered", "metric": "retrieval", "auc": 0.98}
+{"event": "result", "module": "long_tail_fiber_chaperones", "mode": "ordered", "metric": "retrieval", "auc": 0.67}
+{"event": "summary", "checkpoint": "/data/tangchuqi/261015ORFRoPE/training/main/latest.pt", "step": 200000, "seed": 261018, "decoys_per_module": 100, "scorer": "retrieval", "modules_eligible": 13, "modules_skipped": 3, "results": {"ordered/retrieval": {"modules_done": 13, "macro_auc": 0.7907692307692307, "macro_auc_k_ge_3": 0.8572727272727273}}}
