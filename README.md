@@ -155,9 +155,6 @@ orf_eval_261018.tar.gz   评估结果打包
 | `training/main/latest.pt`、`archives/step_{170,190}k.pt` | 每个 1.03 GB | 滚动 / 里程碑 checkpoint |
 | `bin/skani` | 3.7 MB | skani 0.4.0 静态 x86-64 ELF，未随仓库分发 |
 
-以上全部仍在 `svr48:/data/tangchuqi/261015ORFRoPE`。
-本地还留着一份**没传完的** `latest.pt`（截断文件），不要拿来加载。
-
 ## 7. 复现
 
 按 `code/README.md` 的「Staged preparation」走，环境是 `svr48:/data/tangchuqi/miniconda3/envs/ESMENV`：
