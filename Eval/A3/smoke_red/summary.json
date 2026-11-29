@@ -1,0 +1,21 @@
+{
+  "checkpoint": "/data/tangchuqi/261015ORFRoPE/training/main/latest.pt",
+  "step": 200000,
+  "seed": 261018,
+  "decoys_per_module": 1,
+  "scorer": "dependence",
+  "modules_eligible": 1,
+  "modules_skipped": 15,
+  "results": {
+    "ordered/pairwise_mean": {
+      "modules_done": 1,
+      "macro_auc": 1.0,
+      "macro_auc_k_ge_3": null
+    },
+    "ordered/total_correlation_per_link": {
+      "modules_done": 1,
+      "macro_auc": 1.0,
+      "macro_auc_k_ge_3": null
+    }
+  }
+}

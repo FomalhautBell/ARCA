@@ -1,0 +1,19 @@
+{
+  "completed_steps": 200000,
+  "total_steps": 200000,
+  "fraction": 1.0,
+  "latest": {
+    "step": 200000,
+    "train_loss": 2.7386950999498367,
+    "lr": 3e-05,
+    "masked": 725,
+    "family_targets": 649,
+    "grad_norm": 4.74788236618042,
+    "manifest": "/data/tangchuqi/261015ORFRoPE/datasets/full/train_manifest.tsv",
+    "elapsed_seconds": 236877.3,
+    "updated_at_utc": "2026-10-17T23:56:04Z",
+    "val_loss": 6.225435689091682,
+    "val_family_targets": 962
+  },
+  "best_val_loss": 5.710083067417145
+}

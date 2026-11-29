@@ -1,0 +1,10 @@
+nohup: ignoring input
+{"event": "watcher_started", "pid": 2434523, "milestones": [50000, 70000, 90000, 110000, 130000, 150000, 170000, 190000]}
+{"event": "archived", "step": 50000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_050000.pt"}
+{"event": "archived", "step": 70000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_070000.pt"}
+{"event": "archived", "step": 90000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_090000.pt"}
+{"event": "archived", "step": 110000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_110000.pt"}
+{"event": "archived", "step": 130000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_130000.pt"}
+{"event": "archived", "step": 150000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_150000.pt"}
+{"event": "archived", "step": 170000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_170000.pt"}
+{"event": "archived", "step": 190000, "path": "/data/tangchuqi/261015ORFRoPE/training/main/archives/step_190000.pt"}

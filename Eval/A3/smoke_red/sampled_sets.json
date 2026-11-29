@@ -1,0 +1,29 @@
+[
+  {
+    "phage": "lambda",
+    "accession": "NC_001416.1",
+    "module": "red",
+    "k": 2,
+    "strength": "strong",
+    "positive": [
+      33,
+      34
+    ],
+    "decoys": [
+      [
+        15,
+        44
+      ]
+    ],
+    "positive_genes": [
+      "NC_001416.1_34",
+      "NC_001416.1_35"
+    ],
+    "decoy_genes": [
+      [
+        "NC_001416.1_16",
+        "NC_001416.1_45"
+      ]
+    ]
+  }
+]
