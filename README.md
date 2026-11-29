@@ -170,7 +170,6 @@ orf_eval_261018.tar.gz   评估结果打包
 
 ## 8. 出处与已知缺口
 
-- 服务器 `svr48` = `10.157.44.48`，路径 `/data/tangchuqi/261015ORFRoPE`
 - 训练 2026-10-15 05:43Z → 10-17 23:56Z（236,877 s），评估 10-18
 - 家族库 medoid 不是真质心，家族离散度和成员级 PCA 向量缺失，所以 dispersion 标量恒为 0，成员向量增广也没实现；
 - 训练驱动还缺 order-consistency 正则、genus/family 级 split、完整的候选搜索 + FDR 流程；
