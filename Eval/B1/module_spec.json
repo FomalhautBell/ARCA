@@ -1,0 +1,18 @@
+[
+  {"phage":"lambda","name":"head_assembly","members":["nu3","B","C","E"],"strength":"strong"},
+  {"phage":"lambda","name":"dna_packaging","members":["nu1","A","B"],"strength":"medium"},
+  {"phage":"lambda","name":"lysis","members":["S","R","Rz","Rz1"],"strength":"mixed"},
+  {"phage":"lambda","name":"red","members":["exo","bet"],"strength":"strong"},
+  {"phage":"lambda","name":"red_gam","members":["exo","bet","gam"],"strength":"weak"},
+  {"phage":"lambda","name":"tail_length","members":["V","H","G"],"strength":"strong"},
+  {"phage":"lambda","name":"replication_initiation","members":["O","P"],"strength":"strong"},
+  {"phage":"T7","name":"replisome","members":["gp5","gp4","gp2.5"],"strength":"strong"},
+  {"phage":"T7","name":"head_packaging","members":["gp8","gp9","gp10","gp18","gp19"],"strength":"strong"},
+  {"phage":"T4","name":"polymerase_holoenzyme","members":["gp43","gp45","gp44","gp62"],"strength":"strong"},
+  {"phage":"T4","name":"primosome","members":["gp41","gp61","gp59"],"strength":"mixed"},
+  {"phage":"T4","name":"full_replisome","members":["gp43","gp45","gp44","gp62","gp41","gp61","gp59","gp32"],"strength":"strong"},
+  {"phage":"T4","name":"packaging_motor","members":["gp16","gp17","gp20"],"strength":"strong"},
+  {"phage":"T4","name":"baseplate_wedge","members":["gp6","gp7","gp8","gp10","gp53"],"strength":"strong"},
+  {"phage":"T4","name":"long_tail_fiber","members":["gp34","gp35","gp36","gp37"],"strength":"strong"},
+  {"phage":"T4","name":"long_tail_fiber_chaperones","members":["gp34","gp35","gp36","gp37","gp57A","gp38"],"strength":"medium"}
+]
